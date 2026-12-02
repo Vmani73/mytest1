@@ -1,0 +1,258 @@
+---
+name: codebase-functional-technical-docs
+description: Reverse-engineers an existing codebase into evidence-based documentation - a Functional Specification (ISO/IEC/IEEE 29148 SRS-style), a Technical Design Document (arc42 + C4 + ISO/IEC/IEEE 42010 views), API/data/config reference, retrospective ADRs (MADR 4.0) and a developer guide - as Markdown with Mermaid diagrams under docs/. Use when asked to document, reverse-engineer, onboard onto, audit, or write functional, technical, architecture, design, SRS, HLD or LLD documentation for a repository, service or module, or to refresh existing docs after code changes. Every claim is traced to file paths and labelled Confirmed, Inferred or Unknown.
+license: Proprietary. Internal use.
+metadata:
+  version: "1.0.0"
+  standards: "ISO/IEC/IEEE 29148, ISO/IEC/IEEE 42010, arc42 9.0, C4 model, MADR 4.0, Diataxis"
+---
+
+# Codebase Functional and Technical Documentation
+
+Produce documentation a new engineer, a business analyst, an auditor and an architect can each rely on. The code is the only source of truth. Document what the system **does** (as-built), never what it was meant to do, and never invent.
+
+## 1. Non-negotiable rules
+
+1. **Evidence or silence.** Every statement about behavior, structure, data or configuration cites at least one source: `path/from/repo/root/File.java:120-148` (plus the symbol name). Line numbers are valid only for the commit recorded in the document header.
+2. **Three confidence levels, always visible.**
+   - **Confirmed**: read directly in code, config, schema, API spec or an executed-by-name test.
+   - **Inferred**: derived from naming, patterns or structure. State the basis in one clause.
+   - **Unknown**: not determinable from the repository. Record it in the Open Questions register (OQ-nnn). Never fill the gap with a plausible guess.
+3. **Intent and rationale are Inferred at best.** Business purpose, priorities, SLAs and "why" decisions are not in code. Use comments, commit messages, ADR/PR text and existing docs as evidence; otherwise mark Unknown.
+4. **Read-only by default.** Do not run the application, tests, migrations, builds that mutate state, or any command that reaches the network, unless the user asks. Read-only commands (`git log`, `git ls-files`, `tree`, `grep`) are fine.
+5. **Never copy secrets or personal data.** Document that a secret exists and how it is injected (variable name, vault path pattern), never its value. Redact tokens, passwords, keys, connection strings with credentials, real customer data in fixtures.
+6. **No filler, no placeholders.** Final documents contain no `TBD`, `TODO`, `lorem`, `<angle-bracket slots>` or empty sections. A section that does not apply gets one line: `Not applicable: <reason>`. A gap goes to Open Questions. (arc42 warns against "template zombies": do not fill every field just because it exists.)
+7. **Do not narrate code.** Explain behavior, rules, responsibilities, contracts and consequences. Do not restate statements line by line.
+8. **Separate documentation types** (Diataxis): reference (facts), explanation (why/how it fits together), how-to (task steps), tutorial (learning). Do not mix them in one section.
+9. **Preserve human work.** In Refresh mode never delete or rewrite content between `<!-- human:begin -->` and `<!-- human:end -->`. Add new generated content around it.
+
+## 2. Modes and scoping
+
+Pick the mode from the request. State the chosen mode and scope in the first lines of your reply.
+
+| Mode | When | Behavior |
+|---|---|---|
+| Full | No docs exist, or "document this repo" | Run all phases, produce the full doc set (section 4) |
+| Scoped | A named module, service, package or feature | Same phases limited to that boundary; still produce context (C4 L1) for orientation |
+| Refresh | `docs/` already exists | Diff code against docs, update changed parts, bump header commit, append to Change Log |
+| Audit | "Is our documentation accurate/complete?" | Produce a gap report only (section 9), change no docs |
+
+Scope defaults: whole repository. For a monorepo with several deployable units and no instruction, document each deployable as a container under one shared system context. Ask **at most one** clarifying question, and only when the answer would change the output substantially. Otherwise proceed and record the assumption in the document.
+
+Default audience: engineers (technical document) and analysts/testers (functional specification). Default format: Markdown, Mermaid diagrams, files under `docs/`.
+
+## 3. Workflow
+
+Work module by module and write results to disk as you go. Do not rely on conversation memory for large repositories. Create and maintain `docs/_evidence/ledger.md` (columns: Module, Path, Role, Entry points, Files read, Confidence, Gaps) so work can resume and coverage can be proven.
+
+### Phase 0: Preflight
+- Capture `git rev-parse HEAD`, branch, and date for document headers. If not a git repo, use the date and state "no VCS".
+- Detect existing docs (`README*`, `docs/`, `wiki/`, `*.md`, `openapi*`, `*.proto`, `schema.graphql`, ADR folders, Confluence exports). Treat them as **claims to verify**, not truth.
+- Decide mode and scope (section 2).
+
+### Phase 1: Reconnaissance (inventory)
+Locate and list, with paths:
+- **Build and dependencies**: `pom.xml`, `build.gradle*`, `package.json`, `pyproject.toml`, `go.mod`, `*.csproj`, lockfiles, BOMs.
+- **Entry points**: `main`, application bootstrap, controllers/routers, GraphQL resolvers, gRPC services, message consumers/listeners, scheduled jobs, CLI commands, serverless handlers, batch steps, webhooks.
+- **Contracts**: OpenAPI/Swagger, protobuf, GraphQL SDL, AsyncAPI, JSON Schema, WSDL/XSD.
+- **Data**: migrations (Flyway/Liquibase/Alembic/EF), ORM entities, DDL, repositories/DAOs, stored procedures, caches, file stores.
+- **Configuration**: `application*.yml|properties`, `.env.example`, config classes, feature flags, Helm values, Terraform variables.
+- **Runtime and delivery**: Dockerfile, compose, Kubernetes/Helm, Terraform/CloudFormation, CI/CD pipelines, deployment descriptors.
+- **Cross-cutting**: security filters/annotations, interceptors/middleware, error handlers, logging/metrics/tracing setup, retry/circuit-breaker/rate-limit config.
+- **Tests**: unit, integration, contract, E2E, BDD/feature files (Karate, Cucumber, Playwright, Selenium). Tests are strong evidence of intended behavior; cite them.
+- **Quality signals**: `TODO|FIXME|HACK|XXX`, deprecated APIs, dependency age, dead code, skipped tests, large classes, cyclic dependencies.
+
+### Phase 2: Architecture model
+Identify (and cite) in this order: system boundary and external actors; deployable containers (apps, services, databases, queues, caches, batch jobs); components inside each container (map each to a real package/module/class group); interfaces between them (protocol, format, sync/async); persistence; deployment topology. Resolve the dependency direction. Note layering violations and cycles as findings, not as silent corrections.
+
+### Phase 3: Functional extraction
+1. Enumerate **capabilities** from entry points. One entry point may serve several capabilities; one capability may span several entry points.
+2. For each capability trace the call chain end to end and capture: trigger and actor; inputs and validation; preconditions; business rules (conditionals on domain data, thresholds, calculations, enum/state transitions, config toggles); state changes and side effects (DB writes, events published, files, external calls); outputs; error and exception paths with codes/messages; security rules (authentication, authorization, data masking); transactionality and idempotency.
+3. Group capabilities into features. Extract the domain model: entities, attributes, relationships, lifecycle states and allowed transitions, reference data and enumerations.
+4. Extract **observed** non-functional behavior from configuration: timeouts, retries, pool sizes, pagination limits, cache TTLs, rate limits, batch sizes, health checks, metrics. Record them as "Observed configuration", never as requirements, because the target is Unknown unless documented.
+5. Derive acceptance criteria in Given/When/Then from tests and code paths. Mark criteria backed by an existing test as `Tested` and the rest as `Observed`.
+
+### Phase 4: Author
+Write documents per section 5 to section 7 templates. Write diagrams per section 8. Author ADRs per section 6.
+
+### Phase 5: Verify
+Run every gate in section 9. Fix failures before reporting. If a gate cannot be run (no shell), perform it manually and say so.
+
+### Phase 6: Report
+Reply briefly (see section 10). Do not paste the documents into chat.
+
+## 4. Output layout
+
+```
+docs/
+  README.md                          index, audience map, how to read, doc status
+  functional/
+    functional-specification.md      section 5 (split to functional/capabilities/<slug>.md when >15 capabilities)
+  architecture/
+    technical-design.md              section 6 (arc42, 12 sections; split into arc42/NN-name.md when >1500 lines)
+    decisions/NNNN-<kebab-title>.md  retrospective ADRs (MADR 4.0)
+  reference/
+    api-reference.md                 every inbound interface (omit file if none exist, state so in README)
+    data-dictionary.md               entities, columns, constraints, enums
+    configuration-reference.md       every property/env var: name, type, default, effect, source
+    events-reference.md              messages/events published and consumed (omit if none)
+  guides/
+    developer-guide.md               build, run, test, debug, release (how-to, section 7)
+  _evidence/
+    ledger.md                        coverage ledger
+```
+
+Every file begins with this document-control block (filled with real values):
+
+```
+---
+title: Order Service Technical Design
+version: 1.0.0
+status: Draft (generated, not yet reviewed)
+classification: Internal
+source-commit: 3f9c2ab1d4e5f60718293a4b5c6d7e8f90a1b2c3
+generated: 2026-12-02
+scope: Whole repository (orders-service)
+reviewed-by: Not yet reviewed
+---
+```
+
+Add a **Change Log** table at the end of each file (date, commit, change). Use the classification the user states; default `Internal`.
+
+## 5. Functional Specification template (ISO/IEC/IEEE 29148 SRS content, as-built)
+
+1. **Purpose and scope**: what the system does and does not do, as evidenced. Intended users.
+2. **Definitions and abbreviations**: domain terms exactly as the code names them, with the code symbol beside each.
+3. **Product perspective**: context, external systems and actors, interfaces summary. Include the C4 context diagram.
+4. **Users, roles and stakeholders**: roles as enforced in code (role names, scopes, permissions) with what each may do.
+5. **Functional requirements** by feature, one table per feature:
+
+   | ID | Requirement | Source | Evidence | Verification |
+   |---|---|---|---|---|
+   | FR-ORD-001 | The system shall reject an order whose total exceeds the customer's available credit limit with HTTP 422 and code `CREDIT_LIMIT_EXCEEDED`. | `src/main/java/com/acme/order/OrderService.java:142-158` | Confirmed | Tested: `OrderServiceTest#rejectsOverLimit` |
+
+   Followed per feature by: trigger and actor, preconditions, main flow, alternate and error flows, postconditions and side effects, acceptance criteria (Given/When/Then), and a link to the sequence diagram if one exists.
+6. **Business rules catalog**: `BR-ORD-001`, statement, formula or threshold with exact values, source, evidence. Hard-coded constants and configurable values are labelled differently.
+7. **Data requirements**: conceptual model (ER diagram), entity glossary, lifecycle/state diagrams with allowed transitions, validation rules, retention or archival behavior found in code.
+8. **External interfaces**: user interface screens or API summary (detail lives in reference), integrations (system, direction, protocol, purpose, failure behavior), file formats, messages.
+9. **Observed non-functional characteristics**: performance, reliability, security, usability, observability, each as observed configuration or behavior with source, and an explicit "Target: Unknown" line when no target is documented.
+10. **Constraints, assumptions and dependencies**: platform, runtime versions, regulatory hooks visible in code (audit logging, masking, consent flags), third-party services.
+11. **System modes and states**: startup, degraded, maintenance, feature-flag variants, scheduled-job windows.
+12. **Error handling and messaging catalog**: error code, condition, HTTP status or equivalent, user/operator-facing message, source.
+13. **Traceability matrix**: FR ID to capability, entry point, code path, test, and ADR if any. Untested requirements are listed explicitly.
+14. **Open questions register** and **Change Log**.
+
+### Requirement quality rules (ISO/IEC/IEEE 29148 characteristics)
+Each requirement must be: **singular** (one behavior), **unambiguous** (no "fast", "easy", "appropriate", "etc.", "and/or", "as needed"), **verifiable** (observable outcome, concrete values), **complete** (conditions and error outcome stated), **consistent** (no conflict with another ID), **necessary** (describes real behavior, not implementation trivia), **correct** (matches the code on the recorded commit). Use "shall" for observed mandatory behavior. IDs are stable: `FR-<FEATURE>-nnn`, `BR-<FEATURE>-nnn`, `NFR-nnn`, `OQ-nnn`, `TD-nnn`. Never renumber on refresh; retire IDs with a "Retired" note.
+
+## 6. Technical Design template (arc42 12 sections, 42010-aware)
+
+Open the document with a **stakeholder and concerns table** (ISO/IEC/IEEE 42010): stakeholder, concern, where addressed (section and diagram). Each view must exist because some stakeholder concern needs it.
+
+1. **Introduction and goals**: purpose, key capabilities (link to FR features), top quality goals as evidenced (max 5), stakeholders.
+2. **Constraints**: technical (language, runtime, frameworks, platforms), organizational and regulatory evidence in code or pipelines, conventions (code style, branching) visible in the repo.
+3. **Context and scope**: business context and technical context. C4 Level 1 diagram plus an interface table (neighbor, direction, protocol, data, auth).
+4. **Solution strategy**: the handful of fundamental decisions and patterns (layering, messaging style, persistence approach, deployment model) mapped to the quality goals they serve. Mark rationale Inferred unless documented.
+5. **Building block view**: C4 Level 2 (containers), then Level 3 (components) for every container with significant logic. For each component: responsibility, interfaces, dependencies, code location, notable risks. Level 4 (code) only for a genuinely complex core, as a class or state diagram.
+6. **Runtime view**: sequence diagrams for the top 3 to 7 scenarios, ranked by external exposure, state/money impact and call volume. Include at least one failure/compensation path and one asynchronous flow if they exist.
+7. **Deployment view**: environments, nodes, artifacts, network boundaries, scaling and resilience settings, pipeline stages, configuration injection, secrets mechanism. Source from IaC, Dockerfiles, Helm and CI files.
+8. **Crosscutting concepts** (only those evidenced): domain model, persistence and transactions, security (authentication, authorization, input validation, crypto, secret handling, audit), error handling and resilience (timeouts, retries, circuit breakers, idempotency), logging/metrics/tracing, configuration and feature flags, caching, concurrency, internationalization, testing strategy.
+9. **Architecture decisions**: index of ADRs with status and one-line outcome (ADRs themselves in `decisions/`).
+10. **Quality requirements**: 10.1 quality tree using ISO/IEC 25010 characteristics (performance efficiency, reliability, security, maintainability, and so on). 10.2 scenarios (source, stimulus, environment, artifact, response, response measure). Record a measure only if configured or tested; otherwise `Unknown`.
+11. **Risks and technical debt**: register `TD-nnn` with location, evidence, impact, and suggested direction. Severity and effort are Inferred and labelled so. Sources: TODO/FIXME density, outdated or end-of-life dependencies, missing tests on critical paths, cyclic dependencies, duplicated logic, hard-coded environment values, swallowed exceptions, absent timeouts, unbounded queries. Report scanner output only if it exists in the repo; do not assert vulnerabilities or compliance you did not verify.
+12. **Glossary**: technical terms, abbreviations, framework-specific jargon, linked to the functional glossary.
+
+## 7. Reference and guide templates
+
+- **API reference** (reference style, no narrative): per operation: method and path or RPC name, purpose, auth and required roles, request parameters/body schema with constraints, response schemas and status codes, error codes, idempotency, pagination, rate limits, source. If an OpenAPI/proto spec exists, reconcile it against the code and list every mismatch.
+- **Data dictionary**: per table or entity: columns, types, nullability, keys, indexes, constraints, enum values, relationships, owning module, migration source.
+- **Configuration reference**: property or env var, type, default, allowed values, effect, where read, environment overrides, sensitivity (secret/non-secret).
+- **Events reference**: topic/queue, producer, consumers, schema, key, ordering and retry semantics, dead-letter handling.
+- **Developer guide** (how-to style): prerequisites with versions, clone and build, run locally, run each test layer, debug, add a typical change (for example a new endpoint, following the existing pattern), release and deploy path, troubleshooting drawn only from evidence in the repo. Commands must be taken from build files, scripts, READMEs or CI definitions, never invented. If a command cannot be confirmed, say so.
+
+### Retrospective ADRs (MADR 4.0)
+Write an ADR only for a decision with architectural significance that the code **evidences** (framework or datastore choice, sync vs async integration, multi-tenancy approach, auth model, caching strategy, module boundaries). Use git history, comments, and existing docs to find rationale. Format:
+
+```
+---
+status: accepted (reconstructed from code)
+date: 2026-12-02
+decision-makers: Unknown (reconstructed)
+---
+# Use optimistic locking for order updates
+
+## Context and Problem Statement
+Concurrent updates to the same order must not silently overwrite each other. (Inferred from `@Version` on `Order.java:34`.)
+
+## Decision Drivers
+* Order edits come from several channels (Inferred)
+
+## Considered Options
+* Optimistic locking via version column (evidenced)
+* Alternatives were not recorded in the repository
+
+## Decision Outcome
+Chosen option: "Optimistic locking via version column", because it is the implemented mechanism (`Order.java:34`, `OrderRepository.java:21`).
+
+### Consequences
+* Good: no long-held database locks.
+* Bad: clients must handle HTTP 409 and retry (`GlobalExceptionHandler.java:57`).
+
+### Confirmation
+`OrderConcurrencyIT#secondWriterGets409` exercises the behavior.
+```
+Number ADRs sequentially (`0001-...`). Never state a rationale as fact unless a repository artifact says it.
+
+## 8. Diagram standards
+
+- Use **Mermaid** in fenced blocks. For C4, use `flowchart` with C4-style labels (name, element type, technology, one-line description) so rendering works everywhere; use Mermaid's `C4Context`/`C4Container` syntax only if the user's renderer is known to support it.
+- Required set: C4 L1 context; C4 L2 container; C4 L3 per significant container; sequence diagrams for key scenarios; ER diagram for persisted data; state diagram for any entity with a status lifecycle; deployment diagram when IaC or container definitions exist.
+- Every diagram has: a title, a one-sentence caption, edge labels with protocol or verb (`HTTPS/JSON`, `publishes OrderCreated`), at most about 15 nodes (split otherwise), and a **Code map** line beneath it linking each element to its path.
+- Names in diagrams equal names in code and in the glossary. No decorative elements. No diagram element without evidence; uncertain relationships are drawn dashed and noted Inferred.
+
+## 9. Quality gates (all must pass before reporting)
+
+| # | Gate | How to check |
+|---|---|---|
+| G1 | **Traceability**: every FR, BR, component and ADR has a source path; every FR has acceptance criteria | Review tables; list violations |
+| G2 | **Path validity**: every cited path exists at the recorded commit | Run the script below |
+| G3 | **Completeness vs code**: every entry point found in Phase 1 appears in the API reference or functional spec, and vice versa | Count entry points in ledger against documented operations; counts must reconcile or differences are explained |
+| G4 | **No placeholders** outside the Open Questions register | Run the placeholder scan below |
+| G5 | **Confidence labelling**: no unlabeled Inferred claim; Unknowns all appear in the OQ register | Review |
+| G6 | **Diagram integrity**: Mermaid parses; names match code; every diagram has caption and code map | Render with `npx -y @mermaid-js/mermaid-cli` if available, else inspect syntax manually |
+| G7 | **Consistency**: IDs unique, terms consistent with glossary, no two requirements conflict, links resolve | Scan |
+| G8 | **Confidentiality**: no secrets, tokens, credentials, personal data, internal-only hostnames beyond what the classification allows | Scan for `password|secret|token|apikey|BEGIN .* KEY` values in docs |
+| G9 | **Requirement quality**: no vague words, one behavior per requirement, concrete values | Scan for `fast|quick|easy|appropriate|etc\.|and/or|as needed|user-friendly` |
+| G10 | **Diataxis hygiene**: reference sections contain facts only; guides contain steps only | Review |
+
+```bash
+# G2: cited repo paths (with optional :line or :line-line) must exist
+grep -rhoE '`[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+\.[A-Za-z][A-Za-z0-9]*(:[0-9]+(-[0-9]+)?)?`' docs/ \
+  | tr -d '`' | sed -E 's/:[0-9]+(-[0-9]+)?$//' | sort -u \
+  | while read -r p; do [ -e "$p" ] || echo "MISSING: $p"; done
+
+# G4: placeholder scan (matches in the Open Questions register are allowed)
+grep -rnEi '\b(TBD|TODO|FIXME|lorem ipsum)\b|\{\{|<[A-Z][A-Z_ ]+>' docs/ --include='*.md'
+```
+
+Audit mode output is a gap report: for each gate, pass or fail with the specific items, plus drift between existing docs and code (documented but absent, present but undocumented, documented incorrectly).
+
+## 10. Final reply format
+
+Keep it short and factual:
+1. Mode, scope, commit documented.
+2. Files created or updated (paths).
+3. Coverage: modules covered of total, entry points documented of found, requirements count, ADR count, diagrams count.
+4. Confidence summary: counts of Confirmed, Inferred, Unknown; number of open questions, with the top three that most affect the documents.
+5. Gate results (G1 to G10) and any gate that could not be run, with the reason.
+
+## 11. Handling hard cases
+
+- **Very large repositories**: prioritize entry points, then domain logic, then persistence, then integrations, then cross-cutting concerns. Summarize each module into the ledger before moving on. State clearly which modules were not covered; never imply completeness.
+- **Generated, vendored or third-party code** (`node_modules`, `target`, `build`, `dist`, `vendor`, generated clients): exclude from analysis, mention only as dependencies.
+- **Polyglot or multi-service repositories**: one system context, one container per deployable, shared glossary, per-service sections under the same document.
+- **Dynamic behavior** (reflection, runtime configuration, dependency injection by name, feature flags from external stores): document the mechanism, mark the resolved behavior Inferred or Unknown, and list the missing runtime facts in Open Questions.
+- **Conflicting evidence** (code differs from docs, tests differ from code): report the conflict explicitly with both citations; treat the code as authoritative for behavior and the conflicting document as a defect to report.
+- **Regulated or sensitive systems**: describe controls that exist in code (audit trails, masking, access checks) without asserting that any regulation or standard is satisfied.
+- **No tests, no specs, no comments**: still document from code; expect more Inferred and Unknown labels and say so in the report.
+- **Requested change in scope or depth mid-task**: update the ledger and affected documents rather than starting over.
