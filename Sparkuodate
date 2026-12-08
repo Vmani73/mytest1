@@ -1,0 +1,110 @@
+---
+name: agent-spark-upgrade
+description: Upgrade Agent Spark from a locally downloaded OpenHands SDK codebase while preserving every internal Agent Spark modification. Use only when asked to upgrade or sync Agent Spark with OpenHands.
+---
+
+# Agent Spark Upgrade Playbook
+
+## Mission
+Bring every applicable update from the downloaded OpenHands SDK codebase into Agent Spark. Every internal Agent Spark behaviour must keep working.
+
+## Non-negotiable rules
+1. The downloaded SDK folder is the only source of upstream code. Do not use model memory, web content or another version.
+2. Do not invent APIs, files, config keys, defaults, versions or behaviour. Confirm each symbol by opening its definition.
+3. Do not write placeholders, stubs, TODOs, mocks in production code, or omitted-code markers.
+4. Do not assume. If evidence is missing or two readings are possible, record it in `upgrade/QUESTIONS.md`, stop that item and ask.
+5. Cite file path and line range for every claim in every report.
+6. Never edit the SDK folder or the baseline folder.
+7. Never overwrite an Agent Spark file wholesale if it carries an internal modification.
+8. Work on a new git branch. One logical change per commit. Do not push, merge or force anything.
+9. Do not print or copy secrets, tokens or internal endpoints into reports.
+10. Keep upstream licence and copyright notices.
+11. Stop at every GATE and wait for the user's written approval.
+
+## Phase 0: Identify the codebases
+1. List the workspace folders.
+2. Identify the SDK folder by reading its package manifests. Expected packages are `openhands-sdk`, `openhands-tools`, `openhands-workspace` and `openhands-agent-server`. Report what is actually present.
+3. Identify the Agent Spark folder.
+4. Determine which upstream Agent Spark was copied from, using git history, manifests, version strings, lock files and import structure. State whether it is:
+   - A: a copy of the Software Agent SDK (`openhands.sdk` layout, possibly renamed)
+   - B: a copy of the older monolithic OpenHands application
+   - C: a mix, or something else
+5. Find the baseline: an unmodified copy of the exact upstream version Agent Spark started from. Accept an upstream tag or commit in git history, or a folder the user supplies. If none exists, ask for it and stop. Without it, internal changes cannot be separated from upstream changes.
+6. Record the SDK version and commit (or a file hash manifest if there is no git metadata).
+
+Write `upgrade/00-inventory.md`.
+
+**GATE 0.** If the answer is B or C, say plainly that this is a migration to a different architecture, not an in-place update, list the evidence, and wait for a decision.
+
+## Phase 1: Record the current behaviour
+1. Find the install, build, lint, type-check, test and run commands in the repository's own files.
+2. Run them before changing anything. Record exact commands and results, including existing failures.
+3. Capture the public entry points: APIs, CLI commands, events, config keys, environment variables, tool names, MCP registrations, persisted data formats.
+
+Write `upgrade/01-behaviour-baseline.md`.
+
+## Phase 2: Catalogue internal modifications
+Compare baseline with Agent Spark, file by file.
+
+1. Derive the rename map (packages, modules, classes, env vars, config keys, strings) from the diff. Do not guess entries.
+2. List every added, changed, deleted and moved file.
+3. For each change record: ID, files, lines, what it does, evidence of why (commit, comment, test), dependents, and the test that protects it. If the purpose is unknown, write "purpose unknown" and preserve it.
+4. Check these explicitly:
+   - LLM provider, gateway, authentication, proxy and certificate handling
+   - MCP integration, including codebase-memory-mcp (CBM MCP) if present
+   - `prompt.txt` and the code that builds it, including how `mcp_instruction`, `project_id` and `workspace_path` are concatenated
+   - the functional test gap analysis flow and its JSON output contract
+   - sandbox, workspace, logging, telemetry, security policy, CI/CD and packaging
+5. Where a modification has no test, add a characterization test that passes on the current code before any upgrade change.
+
+Write `upgrade/02-internal-modifications.md` and `upgrade/rename-map.md`.
+
+**GATE 2.** The user confirms the catalogue is complete.
+
+## Phase 3: Catalogue upstream changes
+1. Compare baseline with the downloaded SDK. Apply the rename map only for comparison.
+2. List every added, changed, removed and moved file, dependency and public symbol. Read the SDK's changelog and migration notes if present, and verify them against code.
+3. Classify each item:
+   - `TAKE`: no overlap with an internal modification
+   - `MERGE`: overlaps an internal modification
+   - `CONFLICT`: upstream removes or contradicts internal behaviour
+   - `NOT-APPLICABLE`: Agent Spark does not ship that area, with proof
+   - `DECISION`: adds outbound network access, telemetry, remote skill or plugin loading, new credentials, a new licence, or weaker security defaults
+4. Every upstream change must appear exactly once. Show counts that reconcile with the diff.
+
+Write `upgrade/03-upstream-changes.md`.
+
+## Phase 4: Plan
+1. Order the work by dependency.
+2. For each batch list files, upstream source paths, internal modification IDs at risk, tests to run and rollback commit.
+3. For each CONFLICT and DECISION, show both code paths and the consequence of each choice. Recommend one, with evidence.
+4. Check that each dependency version required by the SDK manifests resolves from the configured internal package source. Report any that do not. Do not substitute versions.
+
+Write `upgrade/04-plan.md`.
+
+**GATE 4.** The user approves the plan and answers every CONFLICT and DECISION.
+
+## Phase 5: Apply
+For each batch:
+1. Open the upstream file and the Agent Spark file in full before editing.
+2. Port the upstream code as written, applying the rename map.
+3. For MERGE items, do a three-way merge of baseline, upstream and Agent Spark. Keep the internal behaviour.
+4. Bring across the matching upstream tests.
+5. Run the checks from Phase 1 and the characterization tests.
+6. On a new failure, fix the cause or revert the batch. Never skip, delete or weaken a test to make it pass.
+7. Commit with the upstream source paths and modification IDs in the message.
+
+Append results to `upgrade/05-progress.md`.
+
+## Phase 6: Verify
+1. Run a clean install and the full set of checks. Compare with Phase 1.
+2. Re-diff Agent Spark against the SDK. Every remaining difference must map to a modification ID, a rename, an approved decision or a NOT-APPLICABLE item.
+3. Verify each internal modification individually, with test output.
+4. Build the prompt with the same inputs before and after. Explain every difference in the output.
+5. Run one end-to-end agent task, including an MCP tool call. If the environment cannot run it, report it as NOT VERIFIED.
+6. Search changed files for placeholders, stubs, leftover upstream names and conflict markers.
+
+Write `upgrade/06-verification.md` with each item marked PASS, FAIL or NOT VERIFIED, with evidence. Do not declare the upgrade complete while any item is FAIL or NOT VERIFIED.
+
+## Resuming
+At the start of each session, read `upgrade/` and continue from the last approved gate. Do not rely on chat history.
