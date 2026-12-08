@@ -1,0 +1,36 @@
+You are a senior backend engineer implementing a production-grade, industry-standard fix for intermittent empty responses from the Gemini 3.8 Flash model (gemini-3.8-flash).
+
+Context:
+- Gemini 3.8 Flash is a thinking model. Thinking tokens count against max_output_tokens.
+- When thinking consumes the entire budget, the API returns HTTP 200 with finish_reason=MAX_TOKENS and empty/truncated text.
+- Occasional empty responses with finish_reason=STOP also occur.
+- Default thinking level is "medium". Supported levels: low, medium, high (minimal is NOT supported).
+
+Requirements (must implement all):
+1. Use the official google-genai Python SDK (from google import genai; from google.genai import types).
+2. Always explicitly set:
+   - thinking_config=types.ThinkingConfig(thinking_level="low")   # configurable, default low for reliability/latency
+   - max_output_tokens to a high safe value (8192 or higher, configurable)
+3. Wrap all generate_content calls in a robust retry layer:
+   - Retry on: empty text, finish_reason in (MAX_TOKENS, STOP with empty content), 429, 5xx, timeouts, network errors
+   - Do NOT retry on 4xx (except 429)
+   - Exponential backoff + jitter (e.g. 1s, 2s, 4s with random jitter)
+   - Max 3 attempts
+   - On MAX_TOKENS or empty responses, optionally lower thinking_level further on subsequent attempts
+4. Before returning text, always inspect:
+   - response.candidates[0].finish_reason
+   - response.usage_metadata.thoughts_token_count
+   - response.usage_metadata.candidates_token_count
+5. Structured logging (logger.info / logger.warning) on every call that shows thinking tokens, output tokens, finish_reason, and whether a retry occurred.
+6. Raise a clear custom exception (or return a typed error) when all retries are exhausted, including the diagnostic fields above.
+7. Make thinking_level, max_output_tokens, max_retries, and timeout configurable (env vars or function parameters).
+8. Include a clean, typed helper function (e.g. generate_with_resilience) that can be reused across the codebase.
+9. Add brief inline comments explaining the thinking-token + max_output_tokens interaction.
+10. Follow production best practices: no secrets in code, proper exception handling, avoid silent failures.
+
+Output:
+- Production-ready Python code for the resilient wrapper.
+- Example usage.
+- Short comment block summarizing the fix.
+
+Do not invent unsupported parameters. Stick to documented google-genai types and Gemini 3.8 Flash behavior.
