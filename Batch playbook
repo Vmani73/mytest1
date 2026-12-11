@@ -1,0 +1,96 @@
+# Generate Functional Tests for a Batch Job
+
+## Overview
+Write automated functional tests for the batch job named by the user. The tests prove that the job's inputs, processing rules, outputs, exit status, and failure, restart and rerun behaviour match the documented requirements. Deliver them as a pull request. Use the language, test framework and conventions already in the repository.
+Scope is functional behaviour only. Performance, volume, load and scheduler SLA testing are out of scope.
+
+## What's Needed From User
+- Repository, base branch, and the name of each job in scope.
+- Source of truth for expected behaviour: functional specification, file layouts, business rules, runbook or user stories.
+  - If none exists, say so. Devin will then ask for approval to write characterization tests, which record current behaviour without claiming it is correct.
+- Job parameters, upstream and downstream dependencies, and expected exit codes, where these are not in the repository.
+- A non-production environment, or confirmation that every database, queue and file location the job uses can run inside the Devin session.
+- Credentials for that environment, stored as Devin Secrets (organization, personal or repository scope) and referenced by name.
+- Agreed tolerances for numeric totals, if any. Without them, values must match exactly.
+- Defect tracker prefix to cite when a test exposes a defect.
+
+## Procedure
+1. Clone the repository, create a new branch from the base branch, install dependencies with the project's build tool, and run the existing tests.
+   - Record the baseline pass, fail and skip counts.
+   - If existing tests fail or cannot run, record which tests and why, and continue. Do not fix them.
+2. Identify the batch framework and its installed version, the job entry points, the scheduler definitions, and the existing test framework, fixtures and CI command.
+3. Map each job: trigger, parameters, steps in order, branching conditions, inputs, processing rules, outputs, commit interval, skip and retry policy, restart behaviour, listeners and notifications, exit codes, and what happens to input files after processing.
+4. Create the traceability matrix as a Markdown file in the repository's test documentation location. Give each rule an ID, and list its reference (document section, or file and line) and any existing tests that already cover it.
+   - If the documents and the code disagree, record both and raise it as an open question. Do not pick one.
+5. Send the user the matrix, the gaps and the open questions, and continue with the unambiguous rules.
+   - If no source of truth exists, get the user's approval for characterization tests before writing them.
+   - Rules still unresolved at delivery are listed as uncovered with their open question. Do not guess.
+6. Design scenarios for each gap from the categories below, and add them to the matrix. Mark a category "not applicable", with a reason, where it does not apply.
+   - Successful run: outputs, batch status, exit code, and read, write, filter and skip counts.
+   - Parameters: valid, missing and malformed values, and business dates at month end, year end and 29 February.
+   - Input handling: empty input, missing file, bad header or trailer, control total mismatch, malformed record, duplicate record, unexpected encoding, and fixed-width or packed-decimal fields where used.
+   - Processing: each business rule and each conditional step flow.
+   - Output: record layout, ordering where specified, headers, trailers, totals, file names, and database state.
+   - Fault tolerance: skip within the limit, skip limit exceeded, retry then success, retries exhausted, and a writer error that rolls back the chunk.
+   - Failure output: a failed run leaves no partial, truncated or overwritten output file and publishes nothing downstream.
+   - Restart and rerun: after a failure partway through, and after a stop, a restart processes the remaining items exactly once; a rerun of a completed instance behaves as specified; there are no duplicate side effects.
+   - Commit interval boundaries, for chunk-oriented steps: zero, one, interval minus one, interval, and interval plus one items.
+   - Concurrency: a second launch of an instance that is already running is rejected, where the requirements specify this.
+   - Partitioned or multi-threaded execution: every item is processed exactly once.
+   - Housekeeping and notifications: input files are archived, moved or deleted as specified; listeners and notifications fire with the specified content, captured by test doubles.
+7. Create small synthetic fixtures. Give each record a purpose: it exercises a named scenario.
+8. Write the tests at two levels: component or step tests for processing rules, and end-to-end tests that run the real job entry point.
+   - Derive expected values from the source of truth. For approved characterization tests only, record the current output and label the test as characterization.
+   - Assert on outputs and persisted state, not only on batch status.
+   - Inject failures with test doubles or bad fixture data, never by editing production code.
+9. Run the new tests again from a clean state, and in random order if the framework supports it, and confirm that they give the same result.
+   - If random order is not available, state in the pull request that order independence was not verified.
+10. Check each critical assertion: change its expected value, confirm the test fails, then restore the value and confirm the test passes.
+11. Run the full test suite with the CI command and compare the result with the baseline.
+12. Commit, push the branch, and open a pull request against the base branch.
+    - The description gives the path of the traceability matrix, the run command, pass, fail and skip counts before and after, defects found, uncovered rules with reasons, and open questions.
+13. Send the user the pull request link with the counts, the defects found and the open questions, and state that the session is complete.
+
+## Specifications
+- The pull request adds or changes only test code, test fixtures, test configuration and test documentation.
+- The traceability matrix is committed as a Markdown file, and every rule ID in it maps to one of:
+  - a passing test;
+  - a test that exposes a defect, kept with its defect reference and kept out of the failing CI result by the framework's own mechanism (for example JUnit 5 `@Disabled("<defect id>: <reason>")` to exclude it, or pytest `xfail(strict=True)` to mark it expected to fail);
+  - a written reason why it is not covered.
+- Every job in scope has a successful-run test, a failure test, and a restart or rerun test, or a written reason why one does not apply.
+- Every end-to-end test asserts on batch status or exit code and on the data produced.
+- Tests create and remove their own data, files and job metadata, and give the same result on repeated runs.
+- Tests do not depend on the current date, time zone, locale, network access outside the session, or a running scheduler.
+- Tests run with one documented command and need no manual steps.
+- Characterization tests are labelled as characterization tests.
+- No test that passed in the baseline fails after the change.
+- The diff contains no secrets, no real customer data, and no leftover change from step 10.
+
+## Advice and Pointers
+- Reuse the repository's test framework, folder layout and naming. Ask before adding a dependency.
+- Fix or inject the clock, the business date, the time zone and the locale.
+- Use the same database engine as production, for example in a container, when SQL behaviour affects results. If a substitute engine is used, say so in the pull request.
+- Spring Batch projects:
+  - Check the Spring Batch version first. Use `spring-batch-test` with `@SpringBatchTest` and JUnit Jupiter.
+  - 6.x: start jobs and steps with `JobOperatorTestUtils` (`startJob`, `startStep`). `JobLauncherTestUtils` is deprecated since 6.0 and scheduled for removal.
+  - 5.x: use `JobLauncherTestUtils` (`launchJob`, `launchStep`).
+  - Call `setJob` when the test context has more than one `Job` bean.
+  - 6.x: `@EnableBatchProcessing` and `DefaultBatchConfiguration` provide a `ResourcelessJobRepository` by default. It stores no metadata, is not meant for restartable jobs, and is not thread-safe. For restart, rerun, concurrency and partition tests, add a JDBC job repository in test configuration only (`@EnableJdbcJobRepository` on an embedded or container database).
+  - Restart: start the failing run with explicit identifying parameters, then restart with `JobOperator.restart(jobExecution)` (6.x) or by launching again with the same identifying parameters (5.x). Never use the no-argument `startJob()` or `launchJob()` for a restart, because they add a random parameter and create a new instance.
+  - Clear job metadata between tests with `JobRepositoryTestUtils.removeJobExecutions()`, only against the test job repository.
+  - For step-scoped components and domain objects, use `StepScopeTestUtils` and `MetaDataInstanceFactory`.
+  - 6.x: retry uses Spring Framework 7 retry, and skip uses `SkipPolicy`. Read the step configuration before designing fault-tolerance tests.
+- Shell, stored procedure, mainframe-style or scheduler-launched jobs: run the job through its real command interface in the session or in non-production, then assert on exit code, outputs and database state. If part of the chain cannot run in the session, report it as uncovered.
+
+## Forbidden Actions
+- Do not connect to, read from or write to production systems or production data.
+- Do not trigger, hold, release or edit jobs in a shared or production scheduler.
+- Do not copy real customer or personal data into fixtures, logs, commits or the pull request.
+- Do not send repository code or data to external services other than the configured package registries.
+- Do not commit credentials, tokens, or connection strings containing secrets.
+- Do not modify production code or job configuration.
+- Do not delete, skip, disable or weaken any existing test or assertion.
+- Do not invent business rules, parameters, tolerances or exit codes.
+- Do not send real emails, messages or files to downstream systems.
+- Do not push to the base branch or any protected branch, force-push, or merge the pull request.
+- Do not report a test as passing unless it was run in this session.
