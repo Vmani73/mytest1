@@ -1,0 +1,98 @@
+# Generate Functional Tests for an ETL Pipeline
+
+## Overview
+Write automated functional tests for the ETL or ELT pipeline named by the user. The tests prove that its extract, transform and load behaviour matches the documented rules. Deliver them as a pull request. Use the language, test framework and conventions already in the repository.
+Scope is functional behaviour only. Performance, volume, load and production reconciliation monitoring are out of scope.
+
+## What's Needed From User
+- Repository, base branch, and the name or path of each pipeline in scope.
+- Source of truth for expected behaviour: source-to-target mapping, business rules, data contract or user stories.
+  - If none exists, say so. Devin will then ask for approval to write characterization tests, which record current behaviour without claiming it is correct.
+- A non-production environment, or confirmation that every source and target can run inside the Devin session (container, local engine or in-memory).
+- Credentials for that environment, stored as Devin Secrets (organization, personal or repository scope) and referenced by name.
+- Agreed tolerances for numeric comparison, if any. Without them, values must match exactly.
+- Defect tracker prefix to cite when a test exposes a defect.
+
+## Procedure
+1. Clone the repository, create a new branch from the base branch, install dependencies with the project's build tool, and run the existing tests.
+   - Record the baseline pass, fail and skip counts.
+   - If existing tests fail or cannot run, record which tests and why, and continue. Do not fix them.
+2. Identify the stack and versions, the pipeline entry point, the orchestrator, and the existing test framework, fixtures and CI command.
+3. Map the data flow of each pipeline: sources, extract filters, each transformation, joins, lookups, targets, load strategy, reject handling, and audit or control tables.
+4. Create the traceability matrix as a Markdown file in the repository's test documentation location. Give each rule an ID, and list its reference (document section, or file and line) and any existing tests that already cover it.
+   - If the documents and the code disagree, record both and raise it as an open question. Do not pick one.
+5. Send the user the matrix, the gaps and the open questions, and continue with the unambiguous rules.
+   - If no source of truth exists, get the user's approval for characterization tests before writing them.
+   - Rules still unresolved at delivery are listed as uncovered with their open question. Do not guess.
+6. Design scenarios for each gap from the categories below, and add them to the matrix. Mark a category "not applicable", with a reason, where it does not apply.
+   - Schema and metadata: column names, data types, lengths, precision, nullability and constraints in the target.
+   - Source schema drift: an added, removed or retyped source column is handled as specified.
+   - File sources: header, trailer and control-file record counts or totals that do not match.
+   - Completeness: source count equals loaded plus rejected plus intentionally filtered; a key-level comparison finds no missing or extra rows.
+   - Transformation: each rule and each branch, including defaults, derivations, type conversions, rounding, truncation, and date and time-zone handling.
+   - Joins and lookups: match, no match, multiple matches, and referential integrity.
+   - Data quality and rejects: duplicates, nulls, empty input, boundary values, invalid formats, encoding and special characters; rejected rows reach the reject target with the specified reason code.
+   - Sensitive data: masking, tokenization, encryption or exclusion of sensitive columns, in the target and in reject outputs, where the mapping specifies it.
+   - Load behaviour: initial load, incremental load, inserts, updates, deletes, late-arriving data, and slowly changing dimension history where implemented.
+   - Incremental boundary: records exactly at, just before and just after the watermark or extraction window.
+   - Rerun and recovery: a second run with the same input creates no duplicates; a run after a failure partway through the load reaches the correct final state; overlapping runs behave as specified.
+   - Reconciliation and audit: control totals and aggregates match between source and target, and audit columns and control tables record the correct values.
+7. Create small synthetic fixtures. Give each row a purpose: it exercises a named scenario.
+8. Write the tests at two levels: isolated transformation tests, and end-to-end tests that run the real pipeline entry point against test sources and targets.
+   - Derive expected values from the source of truth. For approved characterization tests only, record the current output and label the test as characterization.
+   - Compare rows by business key and column values. Row counts alone are not enough.
+9. Run the new tests again from a clean state, and in random order if the framework supports it, and confirm that they give the same result.
+   - If random order is not available, state in the pull request that order independence was not verified.
+10. Check each critical assertion: change its expected value, confirm the test fails, then restore the value and confirm the test passes.
+11. Run the full test suite with the CI command and compare the result with the baseline.
+12. Commit, push the branch, and open a pull request against the base branch.
+    - The description gives the path of the traceability matrix, the run command, pass, fail and skip counts before and after, defects found, uncovered rules with reasons, and open questions.
+13. Send the user the pull request link with the counts, the defects found and the open questions, and state that the session is complete.
+
+## Specifications
+- The pull request adds or changes only test code, test fixtures, test configuration and test documentation.
+- The traceability matrix is committed as a Markdown file, and every rule ID in it maps to one of:
+  - a passing test;
+  - a test that exposes a defect, kept with its defect reference and kept out of the failing CI result by the framework's own mechanism (for example pytest `xfail(strict=True)` to mark it expected to fail, or JUnit 5 `@Disabled("<defect id>: <reason>")` to exclude it);
+  - a written reason why it is not covered.
+- Every test asserts on target data, reject data or the pipeline outcome, not only on the run finishing without an error.
+- Tests create and remove their own data, and give the same result on repeated runs.
+- Tests do not depend on the current date, time zone, locale, row order where none is specified, or network access outside the session.
+- Tests run with one documented command and need no manual steps.
+- Characterization tests are labelled as characterization tests.
+- No test that passed in the baseline fails after the change.
+- The diff contains no secrets, no real customer data, and no leftover change from step 10.
+
+## Advice and Pointers
+- Reuse the repository's test framework, folder layout and naming. Ask before adding a dependency.
+- Use the same database engine as production, for example in a container, when SQL dialect affects results. If a substitute engine is used, say so in the pull request.
+- Pass run dates, batch identifiers and the clock as parameters, or fix them in tests.
+- Compare decimals with exact types and do not rely on row order unless the requirement specifies an order.
+- dbt projects:
+  - Run dbt only against a target schema isolated to this session, never a shared development or production schema.
+  - Use `unit_tests` (dbt 1.8 or later, SQL models) for transformation logic. Define them in YAML under the model paths, not under `tests/`.
+  - Include every `ref` and `source` the model uses as an `input`.
+  - Build empty parent models first with `dbt run --select "<parent models>" --empty`.
+  - Test incremental models with `is_incremental` overridden to both `true` and `false`, and supply a `this` input in incremental mode. A unit test checks the rows to be merged, not the merged table, so verify the merge with a real run.
+  - Use data tests (`unique`, `not_null`, `accepted_values`, `relationships`) for data quality on built models.
+- PySpark projects:
+  - Use `assertDataFrameEqual` and `assertSchemaEqual` from `pyspark.testing` (Spark 3.5 or later) with a local `SparkSession`.
+  - `assertDataFrameEqual` applies a small float tolerance by default. Pass `rtol=0, atol=0` unless the user agreed a tolerance, and `checkRowOrder=True` where output order is specified.
+- Airflow projects:
+  - Add a test that loads the `DagBag` and fails on any import error.
+  - Run DAGs with `dag.test()`, with connections and variables pointing at test resources. Use `mark_success_pattern` to bypass sensors that wait on external systems.
+  - `dag.test()` needs an initialized metadata database (`airflow db migrate`). In Airflow 3 the DAG must be defined in a file in a DAG bundle or the DAGs folder, not built inside a test function.
+  - Check the installed Airflow version before choosing import paths.
+- GUI or vendor ETL tools: run the job through its supported command line or API in non-production and assert on the targets. If this cannot be done from the session, report the blocker.
+
+## Forbidden Actions
+- Do not connect to, read from or write to production systems or production data.
+- Do not copy real customer or personal data into fixtures, logs, commits or the pull request.
+- Do not send repository code or data to external services other than the configured package registries.
+- Do not commit credentials, tokens, or connection strings containing secrets.
+- Do not modify production code, pipeline configuration or mappings.
+- Do not delete, skip, disable or weaken any existing test or assertion.
+- Do not invent business rules, mappings or tolerances.
+- Do not truncate, drop or replace any table or schema that the tests did not create.
+- Do not push to the base branch or any protected branch, force-push, or merge the pull request.
+- Do not report a test as passing unless it was run in this session.
