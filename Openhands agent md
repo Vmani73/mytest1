@@ -1,0 +1,37 @@
+## Code intelligence: codebase-memory-mcp (cbm)
+
+A code knowledge graph for this repository is available through the `codebase-memory-mcp` MCP server. For any question about code structure, callers, callees, dependencies, impact, dead code or security scan scope, use the graph tools BEFORE `grep`, `find`, `cat` or opening files. Read files directly only to edit them, or after the graph has told you exactly which function to read.
+
+### Required sequence
+
+1. **Project and index**
+   - Call `list_projects`. Use the `name` it returns as the `project` value in every later call.
+   - If this repository is missing, call `index_repository` with `repo_path` set to the repository root, `async: true`, then poll with `status: true` until it is `succeeded`. Do not start analysis until it has. If it ends `failed` or `cancelled`, report that and stop; do not fall back to grep for the whole task.
+   - Never re-index a project that is already listed. The watcher keeps it current.
+2. **Orient (once per task)**
+   - Call `get_graph_schema` once, then `get_architecture` (use `aspects` to ask only for what you need). Do not repeat these within a task.
+3. **Locate**
+   - Use `search_graph` with `name_pattern` plus a `label` (for example `Function`, `Class`). Always set `limit` (20 or less) and page with `offset`. Never use a bare pattern like `.*`.
+   - Use `query` (BM25) or `semantic_query` when you do not know the name.
+4. **Relate**
+   - Use `trace_path` with `function_name`, `direction` and `depth`. Start at `depth` 2. Raise it to 4 only if the answer is still incomplete, and never above 6. Use `mode: "cross_service"` for HTTP or service links and `mode: "data_flow"` for data flow.
+   - Use `query_graph` (read-only Cypher) for aggregate questions. Always include `LIMIT`.
+5. **Read**
+   - Use `get_code_snippet` with the qualified name returned by `search_graph`. Fetch only symbols that are on the critical path of the question. Set `source_max_lines` for long functions.
+   - Use `get_file_outline` instead of reading a whole file.
+6. **Verify absence**
+   - Before concluding that something does not exist or is never called, run `check_index_coverage`. A miss from the graph is not proof of absence if coverage is incomplete.
+7. **Changes**
+   - Use `detect_changes` to find affected code and tests for a diff.
+
+### Budget rules
+
+- Batch independent graph calls in a single step. Do not issue them one per turn.
+- Keep results small: set `limit`, `match_limit` and `max_output_tokens` on every call that supports them.
+- Do not call `get_code_snippet` for more than 10 symbols in one step. Triage from `search_graph` and `trace_path` output first.
+- Do not repeat a call with the same arguments within a task.
+- `search_code` is for literal text the graph cannot see (config values, SQL, strings). It is not a replacement for `search_graph`.
+
+### Reporting
+
+For each finding, cite the qualified name and file path returned by the graph. State which tool produced it. If a conclusion rests on a graph miss, say whether `check_index_coverage` was run.
