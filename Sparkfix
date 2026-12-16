@@ -1,0 +1,10 @@
+The latest logs still show the old loop: turn 50/250, tools=29, one record_analysis_result per LLM turn (~7s each).
+
+First, show file and line for the code path this run takes, and why the new design is not used. Then fix it:
+1. Python writes repository, analysis_scope, test_discovery, framework_evidence, entry_point_inventory and any other deterministic section directly. No LLM.
+2. Each entry point gets ONE LLM call returning all its flows and scenarios as one schema-validated object. Python upserts every record.
+3. Remove record_analysis_result and the 29-tool agent loop from this path.
+4. Run entry points in a bounded parallel pool.
+5. Add a test that fails if any entry point uses more than 2 LLM calls (1 plus 1 repair).
+
+Prove it with a 3-entry-point run: show the logs, LLM call count per entry point, total time and report. If anything is unchanged or untested, say so.
