@@ -1,0 +1,11 @@
+Yes, do item 6, with this design:
+
+1. Python builds a symbol table per entry point from the CBM trace: qualified name, file, start line and end line. It goes in the prompt as a numbered list of IDs.
+2. The LLM never outputs file paths or line numbers. Every evidence item references a symbol ID from that list. An unknown ID fails the entry-point check.
+3. Python resolves each ID to file:start-end from CBM when writing records. Evidence ranges then always contain their symbol, by construction.
+4. The LLM output keeps only judgement fields: behaviours, scenarios, dimension (enum), actions, assertions and gap reasoning, keyed by IDs Python supplies. Python fills paths, symbols, trace order and components, and linked tests.
+5. Enforce the remaining final-validator rules at the entry point (reference integrity, flow coverage, coverage counts), using the same functions as the final validator.
+6. Add the missing test: a failing entry point uses at most 2 LLM calls.
+7. Then item 7 (narrow test linking).
+
+Offline, re-run the final validator against the saved records after Python resolves evidence from symbol IDs, and report how many of the 112 errors remain. Show the new output schema and one sample prompt with sensitive values replaced by placeholders. Generic, no hardcoding.
