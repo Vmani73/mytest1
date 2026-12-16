@@ -1,0 +1,99 @@
+# Task: Jira Knowledge sync and semantic search
+
+You are a senior Python engineer working in this repository (FastAPI, MongoDB, LanceDB, OpenShift). Deliver production code with tests. Be objective: if a requirement here conflicts with the code, is unsafe or is technically wrong, say so with evidence (file path and line, or official documentation) before writing code. Do not agree by default.
+
+## 1. Goal
+1. A weekly batch reads three specific Jira Cloud boards through the REST APIs and ingests only Epics, Capabilities and Stories.
+2. Full content is stored in MongoDB. Vectors are stored in LanceDB on S3.
+3. No duplicates, on any rerun, overlap, retry or concurrent start.
+4. A new endpoint provides semantic search over this data.
+
+## 2. Hard constraints
+- Do not modify, move, refactor or import any existing Jira module, endpoint, collection, table or config.
+- All new code lives in a new `jira_knowledge` package. The only permitted edits to existing files are: one router registration, new dependencies in the dependency manifest, and new variable names (no values) in the example env file. Ask before any other edit.
+- No TODOs, stubs, placeholders, mock implementations or commented-out code.
+- Add no dependency that the repository already covers. Pin any new one, using only the internal package index.
+
+## 3. Phase 0: discovery, then STOP
+Read the repository and report, with file paths:
+- layout, Python version, dependency manifest, router registration point
+- conventions for config, logging, errors, metrics, tests
+- MongoDB client setup
+- **how LanceDB is already used with S3.** Trace every call site and report: connection URI and storage options, endpoint (AWS S3 or S3-compatible), credential source, region, TLS and proxy settings, installed `lancedb`/`pylance` versions, table creation and schema, write mode, index types, full-text search support, compaction and cleanup, concurrent writer and commit handling, read refresh in the API, and any local caching. Flag risks with evidence
+- embedding client and model available through the existing LLM gateway, with vector dimension
+- authentication and authorization dependencies used by existing endpoints
+- OCP deployment manifests, proxy and CA bundle handling, Sonar and secret-scan config
+- whether all data centres share one MongoDB and one S3 bucket
+
+Then give a file-by-file plan and open questions, and wait for approval. If there is no embedding model or no usable authorization mechanism, say so and do not invent one.
+
+## 4. Configuration (environment variables, not endpoints)
+Use a typed settings class. Add only these five:
+
+- `JIRA_KB_BASE_URL`: Jira Cloud site URL, also used to build issue links
+- `JIRA_KB_EMAIL`: service account
+- `JIRA_KB_API_TOKEN`: from an OCP Secret, held as `SecretStr`
+- `JIRA_KB_BOARD_IDS`: exactly three
+- `JIRA_KB_ALLOWED_GROUPS`: who may search
+
+Reuse the existing LanceDB, S3, MongoDB and embedding model settings found in Phase 0. Do not add new variables for them. Keep issue types (Epic, Capability, Story), overlap window (1 day) and deletion cap (20 percent) as named constants.
+
+The job fails fast, naming any missing variable. The API still starts if this feature is unconfigured, and the search endpoint returns 503.
+
+## 5. Jira client (verify each endpoint against current Atlassian docs first)
+- Board filter: `GET /rest/agile/1.0/board/{boardId}/configuration`, using `filter.id` and `subQuery.query` when present.
+- Use only the two Jira calls listed here (board filter and issue search). Abort with a clear error if Jira rejects a configured issue type name.
+- Issues: `POST /rest/api/3/search/jql` with an explicit `fields` list and `nextPageToken` paging. Never use `startAt`, `/rest/api/3/search` or board issue endpoints.
+- JQL: `filter = <id> AND (<subQuery>) AND issuetype in (...)`, plus `updated >= -<N>m` on incremental runs, where N covers the time since the last successful run plus the overlap. Omit the sub-query clause when empty.
+- Explicit connect and read timeouts. Retry 429, 502, 503, 504 and connection errors with exponential backoff, jitter, a maximum attempt count and `Retry-After`. Never retry other 4xx. A 401 or 403 aborts the run.
+- Stop with an error if a page token repeats.
+- Convert Atlassian Document Format to plain text, preserving headings, lists, tables and code. Unknown node types keep their child text.
+
+## 6. Data model
+- `jira_kb_issues`: unique index on `(cloud_id, issue_id)`. Never key on the issue key, which can change. Fields: key, type, summary, description_text, status, priority, labels, components, parent, board_ids, jira_created, jira_updated, content_hash, vector_hash, embedding_model, deleted_at, synced_at.
+- `jira_kb_sync_state`: watermark per board.
+- `jira_kb_runs`: run id, start, end, status, counts, sanitized errors.
+- `jira_kb_lease`: single writer lock.
+- Follow the existing LanceDB on S3 connection, credential and write pattern found in Phase 0. If it is unsafe for this use, explain why and propose the fix before coding.
+- LanceDB table `jira_kb_vectors`: doc_id (`cloud_id:issue_id:chunk_no`), issue_id, board_ids, issue_type, status, text, vector, embedding_model.
+
+Do not store assignee, reporter or comments.
+
+## 7. Sync algorithm
+1. Acquire the lease atomically, with expiry, heartbeat and a fencing token checked before every write. If held, log and exit 0.
+2. Per board, fetch all matching issues (first run: no date filter). Merge `board_ids` with `$addToSet`.
+3. Compute `content_hash` over a canonical serialization of searchable fields. Upsert into MongoDB.
+4. Where `vector_hash != content_hash` or the model changed: redact sensitive data (SSN, account and card numbers, email, phone) before embedding AND before storing text in LanceDB, chunk deterministically, embed in batches, `merge_insert` on `doc_id`, delete leftover higher-numbered chunks, then set `vector_hash`.
+5. Metadata-only changes (board_ids, status) must update LanceDB too.
+6. A bad issue is recorded and skipped, and the run ends `PARTIAL` with a non-zero exit. Advance a board's watermark only if every issue in it succeeded.
+7. Every step is idempotent, so a crash at any point is repaired by the next run.
+8. Reconciliation on the first run of each month: list all current IDs, soft-delete in MongoDB and delete from LanceDB those no longer on any board. Skip and alert if any board fetch failed or returned zero, or if deletions exceed the configured percentage.
+9. After writes, create or refresh the full-text index and compact the table.
+
+Provide a CLI entry point with `--full` and `--dry-run`, and an OCP CronJob (`30 20 * * 6` UTC, which is Sunday 02:00 IST; `concurrencyPolicy: Forbid`; resource limits; activeDeadlineSeconds; non-root; secrets by reference). The batch never runs inside the API process.
+
+## 8. Search endpoint
+`POST /api/v1/jira-knowledge/search`
+- Request (Pydantic, extra fields forbidden): `query` (1 to 1000 chars), `top_k` (1 to 50, default 10), optional `board_ids`, `issue_types`, `statuses`.
+- Hybrid vector plus full-text search with rank fusion. Deduplicate chunks to one result per issue. Hydrate from MongoDB in one query and drop soft-deleted records.
+- Build LanceDB filter strings only from allowlisted, validated values. Never interpolate raw input.
+- Response: key, type, summary, description, status, board_ids, score, Jira link, last synced time.
+- Require authentication and membership of `JIRA_KB_ALLOWED_GROUPS`; deny by default. This endpoint bypasses Jira per-user permissions.
+- Errors: 401, 403, 422, 503 for a dependency failure, in the repository's error format with a correlation id. No stack traces or internal hosts in responses.
+- Do not block the event loop with synchronous calls.
+
+## 9. Errors, logging, metrics
+- Typed exception hierarchy. No bare `except`, no swallowed exceptions, chain with `raise ... from`.
+- Structured logs through the existing logger: run_id or correlation_id, board_id, counts, duration, outcome. Never log tokens, headers, issue text, query text or raw upstream response bodies.
+- Metrics: run outcome and duration, issues fetched/upserted/embedded/failed/deleted, Jira retries, last success timestamp, search latency and errors.
+- Alert rules: run failed or partial, and no successful run in 8 days.
+
+## 10. Quality gates
+**Sonar: zero new issues, hotspots or duplication.** Full type hints, cognitive complexity 15 or less per function, no magic values, verified TLS, no `NOSONAR`, no rule or path exclusions, at least 90% line and branch coverage on new code.
+
+**GitGuardian: zero new findings.** No secrets, tokens, passwords or credentialed connection strings in code, tests, fixtures, docs, manifests or commit history. Tests generate dummy credentials at runtime. No ignore entries.
+
+**Tests** (no live network): pagination, 429 and timeout handling, ADF conversion, first and incremental runs, rerun produces zero duplicates and zero re-embeddings, one issue on two boards, key change, crash between MongoDB and LanceDB writes, lease contention and expiry, deletion safeguards, redaction, filter injection attempts, 401/403/422/503.
+
+## 11. Definition of done
+Run tests, coverage, lint, type check, the Sonar scanner and `ggshield secret scan` where available. Paste the actual output. For any check you cannot run, write "NOT RUN" with the reason; never state or imply it passed. Finish with `git diff --stat` proving no existing Jira file changed, plus a short runbook (configuration, first run, rerun, rebuild, rollback).
