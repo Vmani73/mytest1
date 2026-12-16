@@ -1,0 +1,80 @@
+ROLE
+You are fixing Agent Spark's functional-test-gap-analysis. Work from evidence: before changing code for any item, prove its root cause from code (file:line) and saved run data. If you cannot prove it, report UNVERIFIED and do not change code for that item.
+
+TECHNOLOGY-AGNOSTIC (applies to every item)
+- Must work for any language, framework, codebase and test framework, with no code changes per stack.
+- Entry points are generic: HTTP routes, RPC methods, message consumers (topics/queues), CLI commands, scheduled or batch jobs, UI routes, serverless handlers. Each has an identity (route + method, topic, command name, job name, RPC method).
+- Core code holds no framework names, annotations, file extensions, URL shapes or library calls. All stack-specific knowledge lives in a configuration registry of signals:
+  - test file and test case detection, per framework
+  - how a test reaches an entry point (HTTP client calls, message publishes, CLI invocation, UI navigation, feature steps to step definitions)
+  - how test context is started (real server, in-process full context, slice, none)
+  - mocking or test double markers
+  - format-level kinds (for example, a BDD feature format or an API collection format is functional)
+- Use CBM (language-agnostic) for structure; use the registry only to interpret signals.
+- A stack with no registry entry still runs: its tests are classified unknown and its linking falls back to graph evidence, and the report names the missing registry entry. Never guess.
+
+CURRENT STATE (keep all of this, do not regress)
+- Deterministic pipeline: CBM evidence gathering in Python, then at most 2 analysis calls plus 1 repair call per entry point, then a Python-built report.
+- CBM calls use format="json", follow has_more/next_cursor, and set max_output_tokens from config.
+- The LLM references symbols and tests only by IDs (S#, T#). Python fills paths, line ranges, trace order and linked tests.
+- Dimension is an enum. Entry-point checks use the same rule functions as the final validator.
+- Test linking bases: direct_handler, test_caller, route_reference, exclusive_callee. Shared-callee links are removed and marked UNKNOWN.
+
+ITEMS, IN ORDER
+
+1. Honest completeness (critical)
+- Coverage and status compare reviewed tests with linked tests per entry point.
+- A linked test that was not reviewed is never counted as excluded, classified or covered.
+- Remove the legacy file-level exclusion list (excluded_candidates built from all baseline cases) from this pipeline.
+- Status is COMPLETE only when every linked test was reviewed, no entry point is blocked, and there is no index gap. Otherwise PARTIAL, listing each unreviewed test ID, blocked entry point and gap with its reason.
+- evidence_coverage is computed from these counts. It is never set to FULL or VERIFIED by default.
+
+2. No dropped tests
+- Raise FUNCTIONAL_ENTRYPOINT_TEST_SOURCE_CHARS so all linked tests fit. Log prompt size, response size and time per call.
+- If tests still exceed the limit, send the remainder in one follow-up analysis call for that entry point. Never drop a linked test silently.
+
+3. Test classification by scope (a unit test is never functional coverage)
+Definitions, in the prompt:
+- unit: calls a class or function directly in one process, with its collaborators replaced by test doubles. It does not go through the entry point's interface.
+- integration: exercises several real components together, or a partial context in which some layers are replaced by test doubles.
+- functional: exercises the entry point through its public interface (request to the route, message to the topic, command invocation, UI action, feature scenario) against the running application or its full context, with the entry point's business collaborators real.
+- unknown: the evidence does not prove which of these it is.
+Rules:
+- Python sets the kind where a registry format rule decides it.
+- For other tests, Python extracts scope signals using the registry: how the test reaches the code, what is replaced by test doubles, how the context is started. The LLM classifies only what Python cannot decide, citing S#/T# evidence.
+- Ambiguous evidence means unknown, never functional.
+- Functional coverage counts only tests classified functional AND linked by direct_handler or route_reference. Tests linked only through exclusive_callee are supporting evidence, never functional coverage.
+- Report per entry point: counts by kind and by link basis.
+- Definitions are configurable (for example, whether partial-context interface tests count as functional). Default: the definitions above.
+
+4. Unlinked tests, with no LLM
+- First show 5 unlinked tests of each test type: the exact lines where they invoke an entry point, including step definitions for BDD formats. Mask sensitive values. Explain why linking missed them.
+- Then extend matching generically against entry point identities: path templates match as a suffix of the request path, with parameters as wildcards and any base prefix ignored; topics, commands, job names and RPC methods match by identity; string constants are resolved through CBM; BDD steps are followed to their step definitions and matched there.
+- Report linked and unlinked counts by test type, before and after.
+
+5. Flows
+- Define a flow: one distinct outcome path through the entry point (for example success, validation failure, not found, authorization failure, downstream error).
+- Python supplies CBM-derived outcome evidence (exceptions or errors raised, statuses or results returned, error handlers reached) as the candidate list, with S# IDs.
+- Run the same entry point twice and report the flow count and names both times.
+
+6. Rejected entry points
+- List every host_rejected_graph_route with its rejection reason. Confirm whether any is a real entry point that should be analyzed. If so, fix the filter generically.
+
+7. Housekeeping
+- Store per-run data once per run, not inside each test record (the test discovery record is ~233 KB and saved twice). Confirm none of it enters prompts.
+- Record prompt and response tokens per call when the gateway returns usage; otherwise log chars and mark tokens NOT AVAILABLE.
+
+RULES
+- No hardcoded repository names, paths, routes, frameworks or results in core code.
+- No placeholders, stubs, TODOs or mock logic in production code.
+- Do not relax validators or weaken, skip or delete tests to make anything pass. If an existing test asserted behaviour this prompt changes, show old and new assertions side by side.
+- Every coverage claim cites S#/T# evidence. Absence claims require a completed search.
+
+PROOF
+- Unit tests: an unreviewed linked test makes the run PARTIAL; no test is dropped; a unit test linked by exclusive_callee is not functional coverage; an ambiguous test is unknown; path suffix matching with a base prefix; non-HTTP identity matching; a stack with no registry entry yields unknown plus a named gap; the 2+1 call budget.
+- Agnosticism: build small fixture repositories inside the test suite in at least 3 different languages, with different entry point types and test frameworks (for example HTTP plus BDD, messaging plus a unit framework, CLI or UI plus an end-to-end framework). The same code, with only registry configuration, must produce correct links and kinds for all of them. Show the results per fixture.
+- Run the full test suite and show the final pass/fail line.
+- Re-run live on <REPOSITORY_PLACEHOLDER> and report per entry point: linked vs reviewed tests, kinds by link basis, flow count, prompt size, response size, time and calls, and the final status with its reasons.
+
+HONESTY
+Never claim fixed, passing or faster without the command and its output. Write NOT VERIFIED for anything not run, and UNVERIFIED for any unproven cause. End with a table: item, status, evidence, remaining gap.
