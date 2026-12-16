@@ -1,0 +1,14 @@
+An entry point was blocked with ENTRYPOINT_CALL_BUDGET_EXCEEDED because its repair response had 1 rule violation (scenario SC16 cited unknown symbol S33). One bad reference discarded the whole analysis.
+
+Verify first, with output:
+1. For that entry point: the highest S# ID in the prompt's symbol table, whether S33 existed in attempt 1's table, and whether the repair prompt carried the identical table. State whether the model invented S33, the table was trimmed, or the IDs changed.
+2. What attempt 1's violations were (count and rules).
+
+Then fix:
+3. Validate per item. Drop only invalid references; a scenario left without valid evidence is reported as UNVERIFIED with the reason. The entry point keeps all its valid items and counts as analyzed with unverified items, not blocked.
+4. Targeted repair: the repair call sends only the failing items, with the valid ID list and the errors, and merges the corrected items back. It does not regenerate the full response.
+5. Symbol and test IDs must be stable across attempts.
+6. If the gateway supports JSON-schema-constrained output, constrain S#/T# fields to enums of that entry point's valid IDs. Report whether it is supported.
+7. Block an entry point only when no valid items remain after repair.
+
+Add tests: one invalid reference keeps the other items; targeted repair sends only the failing items; IDs are stable across attempts. Show the re-run result for this entry point. Mark anything unrun as NOT VERIFIED.
