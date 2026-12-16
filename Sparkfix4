@@ -1,0 +1,8 @@
+Before parallelizing, find where the time goes. Diagnose with file, line and command output:
+
+1. test_baseline took 71.8s with ~36 query_graph calls. Earlier runs took 3.7–5.1s. Show which queries were added since then and why, and whether each is needed. Merge or narrow them: return only the columns used, filter server-side, and avoid re-querying data already fetched.
+2. Profile one query_graph page end to end: CBM server time, MCP transport time, client JSON parsing, adapter post-processing and logging. A ~128k-char page takes ~100ms in a standalone test, so find what makes it take 1.2–1.9s here. Do not log full result payloads.
+3. Then add bounded parallelism using a pool of separate CBM MCP sessions (separate processes; reads are safe on the SQLite index). Size the pool from config, defaulting to the CPU core count. Keep the query order deterministic in the output. Show the baseline time with pool size 1 and N.
+4. Use detect_changes so later runs re-analyse only entry points affected by changed code. Cache the rest by content hash.
+
+Generic, no hardcoding. Show before/after timings from commands. Mark anything unrun as NOT VERIFIED.
