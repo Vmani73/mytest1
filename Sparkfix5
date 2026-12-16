@@ -1,0 +1,14 @@
+Don't use the class-name or annotation-name options; both are stack-specific. First verify, then fix.
+
+Verify (no code changes): for each of the 8 blocked operations, show the CBM edges between the candidates: CALLS, IMPLEMENTS, OVERRIDE, INHERITS, and any route-to-handler edges. Confirm or reject the interface/injection explanation with output.
+
+Then replace the "exactly one uncalled candidate" rule with this resolution order, generic for any stack:
+1. A route-to-handler edge in CBM: accept.
+2. Contract match: score candidates by parameters (path params, query params, request body) and return type against the operation definition.
+3. Call order: if one candidate reaches another (CALLS, through IMPLEMENTS/OVERRIDE where needed), the outermost one is the entry point. Being called by non-candidate code does not disqualify a candidate.
+4. Registry markers: route or handler markers from technology configuration, never from code.
+5. Remaining ties: the LLM picks from the candidate list by S# ID, citing its evidence. The report marks the mapping as llm_resolved.
+6. No candidates: search the code for the route path and operation name. If nothing is found, report the operation as not implemented in this repository, with the searches performed.
+Record the resolution basis per entry point in the report.
+
+Add tests for each rule, including a fixture in a second language. Re-run and show, per operation: resolved handler, basis, and status. Mark anything unrun as NOT VERIFIED.
