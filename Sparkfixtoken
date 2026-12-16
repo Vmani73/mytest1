@@ -1,0 +1,14 @@
+Run <RUN_ID>: all <N> entry points succeeded on attempt 1, then the run failed REPORT_INCOMPLETE <SECONDS>s later.
+
+Using the saved records only, with no new LLM calls:
+1. Show the exact REPORT_INCOMPLETE message and the rule, file and line that raised it.
+2. Run the final validator against the saved records offline and list every failing section, ID and field.
+3. For each failing rule, show why the per-entry-point schema accepted it. Make the per-entry schema enforce the same rules, so failures surface at the entry point with one repair call. Do not relax the final validator.
+4. Attach failure diagnostics to REPORT_INCOMPLETE, so the log says what failed.
+
+Then, for the response sizes (<MIN_CHARS>–<MAX_CHARS> chars, <MIN_SECONDS>–<MAX_SECONDS>s each):
+5. Break one saved response down by field: chars per section, such as test_inventory, flows and evidence.
+6. Remove from the LLM output schema every field Python can fill: test IDs, file paths, symbols, trace order and components, linked test lists. The LLM returns only judgement fields: behaviours, scenario descriptions, actions, assertions and gap reasoning, keyed by IDs Python supplies.
+7. Apply the linking fix (direct and route links first, no shared-callee call-tree links).
+
+Show the response size and elapsed time per entry point, before and after, from a re-run. Generic, no hardcoding.
