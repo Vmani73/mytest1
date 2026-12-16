@@ -1,0 +1,37 @@
+ROLE
+Fix Agent Spark's functional-test-gap-analysis: slow, repeats work, often fails to finish.
+
+PHASE 1: VERIFY, NO CODE CHANGES
+- Read our runtime, prompt, skill, persistence, report code and logs.
+- Record the installed CBM version and its live tool schemas. Do not guess tool or parameter names.
+- Check our Agent Spark fork for: FinishTool response_schema, LLM.completion, filter_tools_regex, max_iteration_per_run, stuck detection, persistence. If missing, propose a port from the upstream OpenHands SDK only, keeping our changes.
+- Measure a baseline on one commit: entry points, time, LLM calls, tokens, tool calls, failures.
+- Give root causes with file, line and log evidence. Mark unproven items UNVERIFIED. Wait for approval.
+
+PHASE 2: IMPLEMENT
+1. Python owns orchestration, state, retries, resume and report assembly.
+2. Index once per commit. Use async indexing and poll status. Run check_index_coverage and report gaps.
+3. One unit per entry point: pending, running, done, failed, blocked. Atomic checkpoints per run ID.
+4. Without an LLM, gather per unit: exact qualified names (search_graph), call chain (trace_path), source (get_code_snippet), related tests.
+5. trace_path excludes tests by default: include them using the live schema. Validate direction and depth. Follow every has_more continuation.
+6. An empty or failed trace means UNKNOWN, never "no calls" or "no tests". Use a bounded, logged search_code or file fallback.
+7. One analysis per unit returns all scenarios and dimensions. Use a fresh agent with only FinishTool and a Pydantic response_schema. Read it with parse_last_response().
+8. Treat a missing or invalid result as failure; allow one retry. Set a low configurable max_iteration_per_run. Handle context overflow by splitting the unit, not by looping on condensation.
+9. Run units concurrently in a bounded Python worker pool. tool_concurrency_limit does not do this. Prove thread safety of LLM, MCP client and persistence with a test.
+10. Cache by source, related tests, prompt, schema, model and CBM version. Reuse shared-code evidence.
+11. Trim low-value code within a configurable limit and record omissions. Never silently truncate.
+12. Remove partial_resume restarts. Resume only unfinished units.
+13. Back off on rate limits and timeouts. Mark Apigee rejections blocked; never bypass or resend the same content.
+
+RULES
+- Generic for any language, framework and repository. No hardcoded names, paths, entry points or results.
+- No placeholders, stubs or mock logic in production code.
+- Preserve report format, coverage rules and other behaviour.
+- Every coverage claim cites source and test. Absence claims require a completed search.
+
+PROOF AND HONESTY
+- Test each logged failure, plus resume, concurrency, truncation, empty trace, rate limit and guardrail cases.
+- Compare old and new on the same commit, including finding differences.
+- Any failed or blocked unit, or index gap, makes the run PARTIAL.
+- Never claim fixed, passing or faster without the command and its output. Otherwise write NOT VERIFIED. Do not weaken tests.
+- Finish with a table: requirement, status, evidence, gap.
