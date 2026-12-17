@@ -1,0 +1,46 @@
+Do the following in ONE autonomous run, in the order given. Stop only for a hard blocker; list blocked items. Do not start Phase 3 runs. Do not wire the agent path into production default behaviour.
+
+GLOBAL RULES
+- Prove each claim with file:line and command output. Anything unrun is NOT VERIFIED.
+- Never weaken, delete or skip a test to get a pass. Never hardcode fixture, repository or framework names in core code; stack knowledge lives only in the registry config.
+- No new status states: COMPLETE/PARTIAL only. COMPLETE only when no open reasons exist.
+- Do not rewrite unrelated code. Keep changes small and reviewable.
+- Before each part, record the baseline (full-suite result). After each part, rerun the full suite and show the pass/fail line. If a part makes the suite worse than baseline, revert that part and report why.
+
+PART A - REMOVE OPENHANDS REFERENCES SAFELY (behaviour must not change)
+1. Inventory first, change nothing: grep case-insensitively for "openhands", "open-hands", "open_hands", "all-hands", "allhands" across code, config, skills, docs, tests, pyproject/requirements, CI files, comments and string literals. Show counts per file and classify each hit as:
+   (a) import path or package name, (b) identifier or class name, (c) user-visible string, log message or error text, (d) comment or docstring, (e) docs, (f) dependency or install reference, (g) LICENSE / NOTICE / copyright / attribution text, (h) fixtures or recorded data.
+2. Do NOT touch class (g) hits: keep every license, notice and attribution text and file for any third-party code in the repo, and list them for my review. Do not touch (h).
+3. For (a) and (f): if the package is already renamed in this fork, only fix remaining stale references; do not rename a package or move modules unless the inventory proves it is safe. If a rename is risky, leave it and report it with the reason.
+4. For (b)-(e): replace with neutral wording that names the actual Agent Spark component. Do not change behaviour, public function signatures, config keys, skill front-matter keys, environment variable names or persisted-state formats. If a rename would change any of these, leave it and report.
+5. After the change: re-grep and show the remaining hits with their class, run the full suite, and show that the skills still load, the TestLLM port still works and persisted conversations still resume (run the existing tests for each; show output).
+
+PART B - HYBRID PLAN AND REPORT ADAPTER
+1. Add the hybrid arm to the Phase 3 plan and decision record: three arms (control = today's deterministic pipeline with one tool-less model call per entry; agent-only; hybrid), same golden set, 3 runs each, frozen decision rule. State the metrics: entry-point recall, handler correctness, test-kind precision (a unit test is never counted as functional), gap-finding precision with evidence, false entry points, status honesty (no COMPLETE with open reasons), cost, time, and run-to-run variance.
+2. Hybrid order, implemented behind a feature flag that defaults OFF:
+   - the deterministic ledger, baseline and per-entry calls run first, unchanged;
+   - agent workers run only for explicit host conditions: entry unresolved, blocked, deferred tests, call-budget or callee-limit truncation, or an empty or partial ledger;
+   - one bounded lead discovery pass searches CBM for entry points missing from the ledger; additions are labelled agent_discovered, carry evidence and are validated like any entry;
+   - everything the agent returns goes through the same host checks (unknown S#/T# IDs rejected, unverifiable items dropped and recorded as limitations) and the same COMPLETE/PARTIAL rule.
+   - Escalation rules are host conditions only, never "the model felt unsure".
+3. Close the adapter gap: map EntryResult to the full report payload (conclusion items, possible defects, test-kind evidence). Add tests that fail before and pass after. Each entry must record which path produced it (deterministic, agent, agent_discovered).
+4. Keep the critic disabled by default; enable only by explicit config.
+
+PART C - TRUE AGENTIC CONTRACT (verify with tests, not claims)
+The agent path must be a real tool-using loop, not template filling. Add tests (scripted model) that prove each of these, and show the output:
+1. The skill instructions reach the model in the first call, in the loop that is actually used (print the first-call prompt section with the skill text, masked).
+2. The worker has CBM tools available through the existing MCP configuration with a tool allow-list; write tools (index, delete, ingest, manage) are NOT exposed. Prove with the tool list.
+3. The worker's tool calls are chosen by the model; the host does not pre-run CBM queries for it on this path.
+4. An invalid final payload is rejected and the model must retry; an exhausted iteration cap or stuck detection ends PARTIAL with a reason, never COMPLETE.
+5. A sub-agent or worker failure cannot yield COMPLETE (the parent finishing is not treated as success; the ledger check decides).
+6. A re-run with the same inputs reuses finished workers (deterministic conversation id and persistence), without re-calling them.
+7. Cost and time are reported per entry; if a budget cannot be enforced, say it is reporting-only. Do not claim enforcement that does not exist.
+
+STOP AND REPORT (once)
+1. Part A: the inventory table with class counts, what changed, what was left and why, the list of license/attribution hits kept, and the remaining hits.
+2. Part B: the updated Phase 3 plan and decision record, and the adapter tests.
+3. Part C: one row per proof above, with the test name and its output.
+4. The full-suite result line before and after each part.
+5. A table: item, status (DONE / NOT VERIFIED / BLOCKED), evidence, remaining gap.
+6. A "NEEDS YOU" list: the real-model run commands, the label file to confirm, the sign-off file, and any license or rename item that needs my decision.
+Do not start any other phase.
