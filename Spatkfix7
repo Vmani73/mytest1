@@ -1,0 +1,10 @@
+We are rebuilding Agent Spark functional-test-gap-analysis as a true agentic system: a lead agent delegates one worker agent per entry point; workers investigate autonomously using consolidated tools; the harness owns state, budgets, verification and completion. The current deterministic pipeline becomes the tool layer and the control baseline. Do not write agent code yet.
+
+Phase 0 deliverables, with file:line and command output:
+1. SDK capability check in our Agent Spark fork: TaskToolSet sub-agents (fresh context, resume by task ID), tool_concurrency_limit, FinishTool response_schema, max_iteration_per_run, stuck detection, condenser, persistence. For each: present or missing, and its file. If missing, list what to port from the upstream OpenHands SDK only, keeping our modifications.
+2. Gateway check: does Tachyon support native tool calling and JSON-schema structured output for our model? Prove it with a minimal call.
+3. Golden set: create 3 small fixture repositories inside the test suite in different languages, each with different entry point types and test frameworks, plus expected tests, flows and gaps. For the real repository, prepare a template for me to hand-label 3–5 entry points (I will fill it in; do not invent labels).
+4. Control baseline: run the current pipeline on the golden set and record test-link precision and recall, evidence validity, unit-counted-as-functional count, completeness, run-to-run variance, time, tokens and cost.
+5. Tool-layer design: specify the ~10 consolidated tools (inputs, outputs, ID conventions, paging, validation, error messages written for an agent), mapped to the existing functions that will back them.
+
+Generic for any language and framework. No placeholders, no invented results. Mark anything unrun as NOT VERIFIED.
