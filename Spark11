@@ -1,0 +1,38 @@
+Investigate and fix the remaining entry-point discovery gaps in Agent Spark. Work from evidence: prove each cause with file:line and command output before changing code. Mark anything unrun as NOT VERIFIED.
+
+EVIDENCE ALREADY ESTABLISHED (CBM build of 15 Dec; reproduce on our version)
+- Go method values via mux.HandleFunc("GET /items/{sku}", s.getItem) produce Route + HANDLES edges, with or without go.mod and under a tests/golden path. Your earlier inference that CBM cannot handle method values is contradicted.
+- mux.Handle(..., http.HandlerFunc(x)) produces a Route without a HANDLES edge.
+- Kafka consumers produce Route __route__kafka__<topic>, linked by ASYNC_CALLS, not HANDLES.
+- Click CLI commands and APScheduler cron jobs produce no Route; only Decorator nodes with DECORATES edges.
+- Flask routes are recorded with HTTP method ANY.
+
+1. GO FIXTURE (go_inventory: 0 of 3 entry points in the ledger)
+- Report our CBM version (codebase-memory-mcp --version) and the exact registration code in go_inventory server.go:30-40.
+- Index the go_inventory repo directory on its own and query Route nodes and HANDLES edges.
+- State the real cause from that output, then fix it. No Go-specific code.
+
+2. NON-HTTP ENTRY POINTS (python_billing missing the CLI and cron entries; java_orders missing the message consumer)
+- The ledger also maps message routes linked by ASYNC_CALLS.
+- CLI, cron and scheduler markers live in the stack registry config and are matched against CBM Decorator nodes. No framework names in core code.
+- For HTTP routes recorded as ANY, take the method from the decorator or contract when available.
+- The lead skill instructs the agent to search with CBM tools for entry points missing from the ledger. Anything it adds is labelled agent_discovered, with evidence, and validated like other entries.
+- Do not count outbound calls, test-only registrations or unrelated graph nodes as entry points. Do not hardcode fixture entries or repository names.
+
+3. STATUS
+- Keep the existing COMPLETE/PARTIAL status. Do not add new status states.
+- COMPLETE only when there are no open reasons. An empty ledger, unmapped routes or entries without a verified handler give PARTIAL, with reasons.
+- Never convert missing evidence into a successful result.
+
+4. SCOPE
+- Change only the ledger, the registry config and the lead skill. No broad refactoring, no placeholders.
+
+5. TESTS
+- Add regression tests for: the go_inventory cause, ASYNC_CALLS message routes, Decorator-based CLI and cron entries, ANY-method routes, mux.Handle without HANDLES, an empty ledger, and a partial ledger.
+- Rerun the full suite and show the final pass/fail line. Do not claim a test passed unless it ran.
+
+STOP AND REPORT
+- An expected-vs-ledger table for all 3 fixtures (expected, found, missing, basis per entry).
+- The full-suite result.
+- A table: item, status, evidence, remaining gap.
+Do not start any other phase.
