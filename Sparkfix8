@@ -1,0 +1,60 @@
+GOAL
+Rebuild Agent Spark functional-test-gap-analysis strictly with OpenHands SDK components. Do not invent frameworks, wrappers, custom harnesses or custom tools. Use only SDK features and the SDK's documented extension points (register_agent, CriticBase subclass, response_schema models, skills, mcp_config). Every SDK behaviour below was verified on SDK 1.72 with TestLLM; the test files are attached.
+
+HOW TO WORK
+- One phase at a time. After each phase, stop, report, and wait for my "go".
+- You cannot reach the LLM gateway. For real-model runs, give me runnable scripts and exact commands; I run them and paste the output.
+- Generic for any language, framework and repository: stack knowledge lives only in the skills and CBM.
+- No placeholders, stubs, mock logic or invented results in production code. Never weaken, skip or delete tests.
+- Every claim with file:line and command output. NOT VERIFIED for anything unrun.
+- End each phase with a table: item, status, evidence, remaining gap.
+
+SDK ARCHITECTURE
+- Lead agent: Agent with WorkflowToolSet and read-only CBM MCP tools. Its always-on skill tells it to list entry points with CBM, then run a workflow script using wf.map_agents(entries, prompt, subagent_type="entry_worker", max_concurrency from config, 2-4 for rate limits) and wf.reduce_agent for the summary.
+- Worker type "entry_worker", registered with register_agent. Each worker is an Agent with:
+  - mcp_config for CBM, plus filter_tools_regex allowing only read tools: search_graph, query_graph, trace_path, get_code_snippet, search_code, get_file_outline, finish. Write tools (delete_project, index_repository, manage_adr, ingest_traces) must never be exposed.
+  - SDK built-in read tools (file viewing, glob, grep) only for files CBM does not index, such as BDD feature files. No editing tools.
+  - The built-in finish tool with response_schema = a Pydantic EntryResult model (tests with test kind enum unit|integration|functional|unknown, flows and gaps with dimension enum, evidence as CBM qualified names, gaps with absence evidence, error field). The SDK validates it and makes the model retry when invalid.
+  - A critic subclassing CriticBase whose evaluate() checks the finish payload against CBM (every cited qualified name resolves via get_code_snippet; every linked test the worker found is classified) and lists open items in get_followup_prompt(); IterativeRefinementConfig with max_iterations from config.
+  - max_iteration_per_run, stuck_detection, and the LLM's max_budget_per_task from config.
+  - Always-on worker skill (OpenHands format, no triggers) loaded through AgentContext.
+- Persistence: persistence_dir and conversation_id for every conversation.
+
+PROVEN SDK BEHAVIOURS TO DESIGN FOR
+S1. Unfiltered CBM MCP exposes write and delete tools; the filter is mandatory and must be tested.
+S2. LLM.max_message_chars does not cap tool observations: one CBM result put 127,870 characters into the model's context. The skills must instruct bounded CBM calls (max_output_tokens at most a configured value, row limits, only needed columns). Log observation sizes.
+S3. AgentSkills-format skills show only name and description unless the model calls invoke_skill. Use always-on OpenHands-format skills for policy, verified to appear in the first model call.
+S4. The critic is EXPERIMENTAL. An agent that ignores follow-ups still ends FINISHED with items open. Pin the SDK version; final status comes from each worker's validated EntryResult and the critic's last score, never from FINISHED alone.
+S5. In map_agents, one raising worker fails the whole call. Workers return an EntryResult with an error field instead of raising. Treat any worker result with an error, or a missing result, as PARTIAL for that entry point.
+S6. NOT TESTED: resuming a workflow after a crash without redoing finished workers. Test it in Phase 2 and report the behaviour.
+
+BEFORE PHASE 1: CLOSE PHASE 0 GAPS
+Confirm each exists, or build it:
+a) Our Agent Spark fork contains every SDK component above, at versions compatible with SDK 1.72 behaviour. List any missing ones, and what to take from the upstream SDK only.
+b) Gateway check: native tool calling, JSON-schema structured output, prompt caching, rate limits.
+c) Golden set: 3 small fixture repositories in different languages (expectations reviewed by me), plus my hand labels for at least 20 real entry points.
+d) One scoring script: test-link precision and recall, gap precision from blind review, unit counted as functional (target 0), verified evidence (target 100%), completeness, variance over 3 runs, wall time, tokens, cost.
+e) Blind review export, and a decision record (quality margin, cost limit, time limit) frozen before Phase 3.
+f) Control baseline: the current pipeline scored on the golden set.
+
+PHASE 1: WORKER
+1. Build the EntryResult schema, the worker skill, the CBM filter, the critic and the worker Agent exactly as above.
+2. TestLLM tests: the filter excludes write tools; an invalid EntryResult is rejected and retried; the critic sends open items back; an uncooperative worker ends with its status computed as PARTIAL; iteration cap; stuck detection; budget stop; persistence and resume; observation sizes logged.
+3. Real-model commands for 3 fixture and 3 labelled real entry points. After I paste the transcripts, list redundant CBM calls, oversized observations and wrong decisions; fix the skill text only.
+GATE: transcripts reviewed; tokens, time and observation sizes per entry point reported.
+
+PHASE 2: LEAD AND WORKFLOW
+1. Lead agent with WorkflowToolSet and its skill. Workers registered as "entry_worker".
+2. TestLLM tests: map_agents runs workers in parallel; a worker returning an error yields PARTIAL for that entry point; reduce_agent receives only results; no worker tool output appears in the lead's context; resume after a crash (report what actually happens, per S6).
+3. Real-model command for a full labelled repository.
+GATE: correct, complete run; status computed per S4/S5.
+
+PHASE 3: EXPERIMENT
+1. Commands to run the current pipeline (control) and the SDK agent, 3 times each, on the golden set, with caching off.
+2. Blind review export; after my marks, score both with the Phase 0 script.
+3. Report every metric with its spread and the sample size. Apply my frozen decision rule mechanically. If differences are within run-to-run variance, say the result is not decisive.
+
+PHASE 4: HARDEN THE CHOSEN DESIGN
+Only after I confirm: observability in the platform's format, OCP limits (CBM processes and concurrency per pod), failure tests (gateway timeout, 429s, an Apigee rejection, CBM crash, malformed tool output), a scale run on a large repository, and final validation on an unseen repository.
+
+Start with "Before Phase 1" now.
