@@ -1,0 +1,20 @@
+Fix the agent-path problems found in the real hybrid smoke run. Work from the evidence in the logs; do not just raise caps. Do not start Phase 3 runs, do not make the agent path the default, and do not add new status states (COMPLETE/PARTIAL only). Anything unrun is NOT VERIFIED. Never weaken a test.
+
+1. TOOL ALLOW-LIST (safety, do first)
+   The log shows tools_enabled=20 while the worker prompt says tools=9. Prove with file:line where MCP bootstrapping registers all server tools. Make the allow-list enforced at registration (filter_tools_regex or the existing equivalent), so write tools (index, delete, ingest, manage) are neither registered nor callable. Add a test where a scripted model tries to call a write tool and a non-allowed tool; both must be refused and recorded. Show the final registered tool list for lead and worker.
+
+2. GATEWAY CONTENT GUARDRAIL (TAC010, identification-number pattern)
+   Apply the same redaction the deterministic path uses to every tool observation before it reaches the model, for lead and workers. Report redaction counts per run. Add a test with a tool result containing the pattern; the model must receive the redacted text and no retry should be needed. Do not log raw matched values.
+
+3. NATIVE TOOL CALLING FALLBACK (TAC006)
+   Show where the driver tries native tool calling and falls back to prompt protocol. If the gateway has been seen to reject native calls, make the protocol choice sticky per run, so a rejection is paid once, not on every loop. Keep native calling available through configuration for gateways that support it. Add a test.
+
+4. STRUCTURED FINISH REJECTIONS
+   Collect from the run which finish fields fail ValidationError and how often (counts per field). Fix the cause in the skill text or the schema description, not by loosening validation. Keep the rejection-and-retry behaviour. Add a test with the observed invalid payload.
+
+5. TURN AND TIME BUDGET
+   Revert the lead cap to a measured value (do not keep 100 just because it was raised). For every escalated entry and the lead discovery pass, report: escalation reason, turns used, tool calls, calls with empty or tiny results, finish rejections, seconds, and the cache status. Propose caps from this data. Add a per-run wall-clock budget; when it is hit, the run ends PARTIAL with a reason, never COMPLETE. Say clearly that cost enforcement is reporting-only unless it really is enforced.
+   Also report how many entries were escalated and why (unresolved, blocked, deferred tests, call-budget or callee-limit truncation, ledger partial). If a single cause escalates most entries, fix that cause deterministically instead of sending them to the agent.
+
+6. REPORT (once, at the end)
+   A table per item with: evidence (file:line, log lines), change, test name and result; the registered tool lists; the per-entry escalation table from item 5; the full-suite pass/fail line before and after. Mark what was not run with a real model as NOT VERIFIED. Do not start any other phase.
