@@ -1,0 +1,58 @@
+Here's the full updated prompt, so use this one instead of the last. The LLM writes the catalogue content and code renders the PDF, which keeps the layout identical across components.
+
+```text
+Implement, in this repository, a production-grade feature that uses an
+LLM to create a test catalogue for every component from the QI (Quality
+Intelligence) reports stored in MongoDB (1000+ components), renders one
+PDF per component, and makes it downloadable from the UI. Write the
+working code and tests and run them. Do not stop at a plan.
+
+1. LEARN THE REAL SYSTEM FIRST
+- Find the report writer, collections and schema, MongoDB settings, LLM
+  client, file storage, API layer, UI code, auth and CI config.
+- If MongoDB is reachable, inspect sample reports read-only.
+- Never invent field, collection or endpoint names. Stop and ask only if
+  the report schema cannot be determined from code or data.
+
+2. GENERATE THE CATALOGUE WITH THE LLM
+- Use the existing LLM client. Read the latest report per component;
+  never modify reports.
+- Per scenario: test_id, scenario, type, level, priority, preconditions,
+  steps, expected result, status (covered/partial/missing), evidence
+  (file, lines, snippet), test_ref.
+- Status, evidence and test_ref are copied from the report by code, never
+  written by the LLM. Unit tests never count as functional coverage.
+- Temperature 0, strict JSON schema, validate every response, retry on
+  invalid output. Split large reports into chunks and lose no scenario.
+- Save to a new collection test_catalogue with source_report_hash,
+  model and prompt_version. Skip unchanged components. Keep test_id
+  stable across reruns using a scenario fingerprint.
+
+3. PDF PER COMPONENT
+- Render with code from validated JSON using one template: cover, summary
+  counts, scenario table, per-scenario detail with evidence, page numbers,
+  generated date and report version.
+- Long tables and code snippets must wrap, not be cut off.
+- Store in the existing file storage; if there is none, use GridFS.
+
+4. API AND UI
+- Endpoints: list catalogues with status, download a component's PDF,
+  and regenerate one component. Apply the existing authentication and
+  authorisation.
+- UI: in the existing QI component view, add a "Download test catalogue"
+  button showing generated date and state (not generated, generating,
+  ready, failed). Additive change only, matching the current design.
+
+5. SCALE
+- Background batch job with a concurrency cap, rate-limit backoff,
+  checkpoint and resume, and per-component failure isolation.
+- CLI: --component, --all, --dry-run, --resume. Report token usage,
+  processed, skipped and failed counts, and reconcile scenario counts.
+- Add a pipeline stage that runs after QI report generation.
+
+DONE WHEN
+Tests pass (using a test database), 5 sample components produce correct
+PDFs that download from the UI, and a README explains how to run it.
+No placeholders, TODOs or mock logic. Do not run --all or write to the
+production database until I approve.
+```
