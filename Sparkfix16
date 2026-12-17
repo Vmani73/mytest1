@@ -1,0 +1,14 @@
+Follow-up to the previous fix run. Work only from its report and the real-run logs. Anything unrun is NOT VERIFIED. Never weaken a test. COMPLETE/PARTIAL only, no new states. No OpenHands names. The agent path stays behind FUNCTIONAL_AGENT_MODE, default off, and deterministic-only execution must stay unaffected (prove with a test). Do not start Phase 3 runs.
+
+1. EVIDENCE FIRST (change nothing yet)
+   From the last real hybrid run and the previous report, build a table per escalated entry: escalation reason, which findings already existed from the deterministic pass, which were unresolved, what the agent re-did, turns, seconds, finish rejections. State with file:line whether completed deterministic work is re-sent to or re-done by the agent.
+2. FIX ONLY WHAT THE TABLE PROVES
+   If completed work is re-done: escalate at the smallest unit the host can name (entry plus unresolved scenario or test), pass the existing verified findings as context, and instruct the agent to investigate only the missing items. If the table shows no such repetition, change nothing and report that.
+3. MERGE AND RESUME
+   If agent output replaces or duplicates deterministic findings: merge by stable ids (entry, scenario, test, evidence) idempotently; resolve references before merging; reject orphan references; one failed worker must not discard other workers' validated results. Reuse finished work units on re-run (deterministic conversation id plus persistence). Tests for each case, with the failing-before and passing-after output.
+4. BUDGETS
+   Turn and wall-clock limits are enforced by the host; when hit, the run ends PARTIAL with a reason and keeps finished results. Cost is reporting-only unless you can prove enforcement. Do not raise limits to hide defects.
+5. SCOPE
+   Only the escalation, merge, resume and budget code and its tests. No new orchestration framework, no hardcoded repository or endpoint behaviour, no broad refactoring.
+
+REPORT ONCE: the item 1 table, what changed and why (or "no change needed"), tests with before/after results, full-suite pass/fail line, and a table of item, status (DONE / NOT VERIFIED / BLOCKED), evidence, remaining gap.
