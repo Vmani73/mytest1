@@ -1,0 +1,5 @@
+Yes, investigate the empty Go ledger first. Evidence from a separate test: CBM indexes Go routes correctly. A small Go fixture (net/http HandleFunc, ServeMux "POST /items", Gin r.GET) produced 3 Route nodes, each with a HANDLES edge to the correct handler. So the defect is in ledger extraction. Check these two likely causes, with file:line and command output:
+1. Code-derived Route nodes have an empty file_path (contract-derived ones carry the contract path). Does the ledger filter on file_path, or require a contract file?
+2. Go handlers are labelled Function, not Method. Does the ledger query only Method nodes?
+Also run the same check on the python_billing and java_orders fixtures, and confirm every expected.json entry point appears in each ledger.
+Then add a rule: a repository whose ledger is empty, or whose CBM routes are not all mapped, ends PARTIAL with a reason, never COMPLETE. Fix generically; no Go-specific code.
