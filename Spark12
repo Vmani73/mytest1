@@ -1,0 +1,41 @@
+Complete the remaining Agent Spark functional-test-gap-analysis work in ONE autonomous run. Do NOT wait for my "go" between steps. Stop early only for a hard blocker (no gateway access, missing credentials, a test you cannot run). If blocked, skip that item, continue with the rest and list it under BLOCKED.
+
+RULES (apply to everything)
+- Generic and technology-agnostic: no framework, language or repository names in core code; stack knowledge lives only in the registry config.
+- Follow the OpenHands SDK 1.67.0 patterns already in the repo. Do not invent new mechanisms or new status states.
+- Prove each cause with file:line and command output before changing code.
+- Never weaken a test to make it pass. A test you did not run is NOT VERIFIED, not passed.
+- Keep run IDs and sensitive names out of output; use placeholders.
+- A unit test is never treated as a functional test.
+
+EVIDENCE ALREADY ESTABLISHED (reproduce on our CBM version)
+- Go method values via mux.HandleFunc("GET /items/{sku}", s.getItem) give Route + HANDLES edges, with or without go.mod.
+- mux.Handle(..., http.HandlerFunc(x)) gives a Route without a HANDLES edge.
+- Kafka consumers give Route __route__kafka__<topic>, linked by ASYNC_CALLS, not HANDLES.
+- Click CLI and APScheduler cron give no Route, only Decorator nodes with DECORATES edges.
+- Flask routes are recorded with method ANY.
+
+STEP 1 - Go fixture (go_inventory has 0 of 3 entry points)
+Report `codebase-memory-mcp --version` and the registration code at server.go:30-40. Index that directory on its own, query Route nodes and HANDLES edges, state the real cause from the output, then fix it generically.
+
+STEP 2 - Non-HTTP entry points
+Map message routes via ASYNC_CALLS. Match CLI/cron/scheduler markers from the registry config against Decorator nodes. For ANY-method routes, take the method from the decorator or contract when available. The lead skill must instruct the agent to search CBM for entry points missing from the ledger; additions are labelled agent_discovered, carry evidence, and are validated like other entries. Do not count outbound calls, test-only registrations or unrelated nodes.
+
+STEP 3 - Status
+Keep COMPLETE/PARTIAL only. COMPLETE only with no open reasons. An empty ledger, unmapped routes or entries without a verified handler give PARTIAL with reasons.
+
+STEP 4 - Tests
+Add regression tests for: the go_inventory cause, ASYNC_CALLS routes, Decorator CLI/cron, ANY-method routes, mux.Handle without HANDLES, an empty ledger, a partial ledger. Port the upstream 1.67.0 test_llm.py (import paths only) if TestLLM is missing. Run the full suite, show the final pass/fail line.
+
+STEP 5 - Harness readiness (without the real model)
+Make phase1_worker_run.py and phase2_lead_run.py runnable with one command each, with a dry-run mode that uses TestLLM and prints what the real run will do. Make workflow resume not redo finished workers: deterministic conversation_id plus persistence_dir. Do not claim real-model results.
+
+STEP 6 - Prepare my manual items
+Generate real_repo_labels.template.json pre-filled with candidate entry points (from the ledger, with evidence) so I only confirm or correct them, and a checklist for review_signoff.json.
+
+FINAL REPORT (once, at the end)
+1. Expected-vs-ledger table for all 3 fixtures: expected, found, missing, basis per entry.
+2. Full-suite result line.
+3. Table: item, status (DONE / NOT VERIFIED / BLOCKED), evidence, remaining gap.
+4. "NEEDS YOU" list: exact commands for the real-model runs, the label file to confirm, the sign-off file.
+Stay within the ledger, registry config, lead skill, run scripts and tests. No broad refactoring.
