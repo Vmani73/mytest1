@@ -1,0 +1,5 @@
+The threshold fix is good. One contradiction: your Phase 0 report listed TestLLM as present, and SDK 1.67.0 ships it at openhands/sdk/testing/test_llm.py. Our fork renamed the package, so search for the file test_llm.py and the class name TestLLM under the fork's renamed package path, and show the result.
+- If it exists: switch the worker tests to it, so they run through the real SDK agent loop (finish response_schema validation, critic follow-ups, iteration cap, stuck detection), and rerun them.
+- If it truly does not exist: show what the repository's scripted double bypasses compared with the SDK loop, and port test_llm.py from upstream 1.67.0 unchanged.
+
+Then give me the gateway run script from my earlier request: 3 fixture entry points and 3 real ones I will label, saving the full transcript (every tool call and observation size), the EntryResult, critic scores and follow-ups, turns, tokens, time and final status per entry point. Do not start Phase 2.
