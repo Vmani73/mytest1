@@ -1,0 +1,219 @@
+#!/usr/bin/env python3
+"""Detect whether exposed credentials belong to a service account / app identity.
+
+Scans files, directories or stdin with regular expressions and reports, per finding:
+  SERVICE_ACCOUNT | PERSONAL | AMBIGUOUS   (+ related app/client/installation IDs)
+
+Usage:
+  python3 sa_detector.py PATH [PATH ...]      # files or directories
+  cat dump.txt | python3 sa_detector.py -     # stdin
+  python3 sa_detector.py dump.csv --json      # machine-readable
+  python3 sa_detector.py dump.csv --show-ids  # print IDs unmasked (IDs are not secrets; secrets are always masked)
+
+Stdlib only. Secret values are always masked in output.
+"""
+import argparse, base64, json, os, re, sys
+
+SA, PERS, AMB, ID = "SERVICE_ACCOUNT", "PERSONAL", "AMBIGUOUS", "IDENTIFIER"
+GUID = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+KV = r"\s*[\"']?\s*[:=]\s*[\"']?\s*"  # key/value separator for env, yaml, json, properties
+
+# (rule name, kind, is_secret, regex, note)
+RULES = [
+    # ---- Google Cloud ----
+    ("gcp_sa_email", SA, False, r"\b[a-z][a-z0-9-]{4,}@[a-z0-9-]+\.iam\.gserviceaccount\.com\b",
+     "GCP service account email. Look up keys: gcloud iam service-accounts keys list --iam-account <email>"),
+    ("gcp_default_sa_email", SA, False, r"\b\d{6,}-compute@developer\.gserviceaccount\.com\b", "GCP default compute service account"),
+    ("gcp_sa_json_type", SA, False, r"[\"']type[\"']\s*:\s*[\"']service_account[\"']", "GCP service-account key JSON"),
+    ("gcp_private_key_id", ID, False, r"[\"']private_key_id[\"']\s*:\s*[\"']([0-9a-f]{40})[\"']", "GCP key id: this is the key to delete when rotating"),
+    # ---- AWS ----
+    ("aws_access_key", AMB, True, r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b", "AWS key. Owner (IAM user vs role session) is not in the string: resolve by key id in IAM / CloudTrail. ASIA = temporary (role/STS)"),
+    ("aws_role_id", SA, False, r"\bAROA[A-Z0-9]{16,}\b", "AWS IAM role unique id (non-human)"),
+    ("aws_role_arn", SA, False, r"arn:aws[a-z-]*:iam::\d{12}:role/[\w+=,.@/-]+", "AWS IAM role ARN (non-human)"),
+    ("aws_user_arn", AMB, False, r"arn:aws[a-z-]*:iam::\d{12}:user/[\w+=,.@/-]+", "AWS IAM user ARN: service user or person, check name"),
+    # ---- Azure / Entra ----
+    ("azure_client_id", ID, False, rf"(?i)\b(?:azure[_-]?client[_-]?id|client[_-]?id|app(?:lication)?[_-]?id|sp[_-]?id){KV}({GUID})", "Azure app (client) id: service principal when paired with a client secret"),
+    ("azure_tenant_id", ID, False, rf"(?i)\b(?:azure[_-]?tenant[_-]?id|tenant[_-]?id){KV}({GUID})", "Azure tenant id"),
+    ("azure_client_secret_var", SA, True, rf"(?i)\b(?:azure[_-]?client[_-]?secret|client[_-]?secret|sp[_-]?secret){KV}([^\s\"',;]{{8,}})", "Azure service principal client secret"),
+    ("azure_client_secret_format", SA, True, r"\b[A-Za-z0-9_~.-]{3}8Q~[A-Za-z0-9_~.-]{31,34}\b", "Entra client secret (8Q~ marker): always an app/service principal"),
+    # ---- GitHub: Apps, tokens ----
+    ("github_app_id", ID, False, rf"(?i)\b(?:github[_-]?app[_-]?id|gh[_-]?app[_-]?id|app[_-]?id){KV}(\d{{4,9}})\b", "GitHub App ID (not secret, identifies the app owner). Org > Settings > Developer settings > GitHub Apps"),
+    ("github_app_client_id", ID, False, r"\b(?:Iv1\.[0-9a-f]{16}|Iv23li[A-Za-z0-9]{14})\b", "GitHub App client id"),
+    ("github_installation_id", ID, False, rf"(?i)(?<![a-z])installation[_-]?id{KV}(\d{{4,12}})\b", "GitHub App installation id"),
+    ("github_app_private_key_file", SA, False, r"[\w.\-/]*\.private-key\.pem\b|[\w.\-/]*github[_-]?app[\w.\-]*\.pem\b", "GitHub App private key file name"),
+    ("github_installation_token", SA, True, r"\bghs_[A-Za-z0-9]{36}\b", "GitHub App installation token (app identity, short-lived)"),
+    ("github_user_to_server", PERS, True, r"\bghu_[A-Za-z0-9]{36}\b", "GitHub App user-to-server token: acts as a person"),
+    ("github_refresh_token", AMB, True, r"\bghr_[A-Za-z0-9]{36,}\b", "GitHub refresh token: app/user, check owning app"),
+    ("github_pat_classic", PERS, True, r"\bghp_[A-Za-z0-9]{36}\b", "GitHub classic personal access token"),
+    ("github_pat_fine", PERS, True, r"\bgithub_pat_[A-Za-z0-9_]{50,}\b", "GitHub fine-grained PAT (personal; may be a machine user's)"),
+    ("github_oauth", PERS, True, r"\bgho_[A-Za-z0-9]{36}\b", "GitHub OAuth token: acts as a person"),
+    # ---- GitLab ----
+    ("gitlab_bot_user", SA, False, r"\b(?:project|group)_\d+_bot(?:_[0-9a-f]+)?\b", "GitLab project/group access token bot user"),
+    ("gitlab_pat", AMB, True, r"\bglpat-[A-Za-z0-9_-]{20,}\b", "GitLab token: personal, project or group, check Access Tokens page / bot user"),
+    ("gitlab_machine", SA, True, r"\b(?:glptt|glcbt|gldt|glrt|glimt|glagent)-[A-Za-z0-9_-]{20,}\b", "GitLab trigger/CI/deploy/runner/agent token (non-human)"),
+    # ---- Kubernetes / JWT ----
+    ("k8s_sa_subject", SA, False, r"system:serviceaccount:[a-z0-9.-]+:[a-z0-9.-]+", "Kubernetes service account"),
+    # ---- Slack ----
+    ("slack_bot", SA, True, r"\bxoxb-[0-9A-Za-z-]{20,}\b", "Slack bot token"),
+    ("slack_app", SA, True, r"\bxapp-[0-9A-Za-z-]{20,}\b", "Slack app-level token"),
+    ("slack_user", PERS, True, r"\bxox[pr]-[0-9A-Za-z-]{20,}\b", "Slack user token"),
+    # ---- Generic naming ----
+    ("svc_username_assignment", SA, False,
+     rf"(?i)\b(?:user(?:name)?|login|account|principal){KV}((?:svc|srv|sa|ci|cicd|bot|batch|robot|jenkins|pipeline|automation|deploy|etl)[-_.][\w.-]{{1,40}}|[\w.-]{{1,40}}[-_.](?:svc|srv|sa|bot|robot|batch|automation))\b",
+     "Service-style account name"),
+    ("human_email_username", PERS, False, rf"(?i)\b(?:user(?:name)?|login){KV}([a-z]+[._][a-z]+@[\w.-]+\.[a-z]{{2,}})\b", "first.last@ style login: likely a person"),
+    ("pem_private_key", AMB, True, r"-----BEGIN (?:RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----", "Private key: owner not in the key. If a GitHub App .pem, look for the app id nearby"),
+]
+COMPILED = [(n, k, s, re.compile(p), note) for n, k, s, p, note in RULES]
+JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{5,}\.(eyJ[A-Za-z0-9_-]{5,})\.[A-Za-z0-9_-]{5,}\b")
+SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", ".idea", "dist", "build"}
+MAX_BYTES = 20 * 1024 * 1024
+
+
+def mask(v):
+    v = str(v)
+    return v if len(v) <= 8 else f"{v[:4]}…{v[-2:]}({len(v)} chars)"
+
+
+def decode_jwt(payload_b64):
+    try:
+        raw = base64.urlsafe_b64decode(payload_b64 + "=" * (-len(payload_b64) % 4))
+        return json.loads(raw)
+    except Exception:
+        return None
+
+
+def jwt_findings(line):
+    out = []
+    for m in JWT_RE.finditer(line):
+        c = decode_jwt(m.group(1))
+        if not isinstance(c, dict):
+            continue
+        sub, iss = str(c.get("sub", "")), str(c.get("iss", ""))
+        if sub.startswith("system:serviceaccount:"):
+            out.append(("jwt_k8s_service_account", SA, f"JWT sub={sub}", m.group(0)))
+        elif re.fullmatch(r"\d{4,9}", iss) and "exp" in c and "iat" in c and not c.get("email"):
+            out.append(("jwt_github_app", SA, f"JWT iss={iss}: matches a GitHub App JWT (iss is the App ID)", m.group(0)))
+        elif c.get("idtyp") == "app" or ("appid" in c and "upn" not in c and "preferred_username" not in c):
+            out.append(("jwt_entra_app_token", SA, f"Entra app-only token appid={c.get('appid') or c.get('azp')}", m.group(0)))
+        elif c.get("email") or c.get("preferred_username") or c.get("upn"):
+            who = c.get("email") or c.get("preferred_username") or c.get("upn")
+            out.append(("jwt_user_identity", PERS, f"JWT identifies a person: {who}", m.group(0)))
+    return out
+
+
+def scan_text(text, source="<text>"):
+    findings = []
+    for ln, line in enumerate(text.splitlines(), 1):
+        if len(line) > 20000:
+            line = line[:20000]
+        for name, kind, is_secret, rx, note in COMPILED:
+            for m in rx.finditer(line):
+                val = m.group(1) if m.groups() else m.group(0)
+                findings.append({"source": source, "line": ln, "rule": name, "kind": kind,
+                                 "secret": is_secret, "value": val, "note": note})
+        for name, kind, note, val in jwt_findings(line):
+            findings.append({"source": source, "line": ln, "rule": name, "kind": kind,
+                             "secret": True, "value": val, "note": note})
+    return findings
+
+
+def verdict(findings):
+    """Overall verdict for a set of findings (e.g. one incident)."""
+    kinds = {f["kind"] for f in findings}
+    ids = [f for f in findings if f["kind"] == ID]
+    has_secret = any(f["secret"] for f in findings)
+    github_app = any(f["rule"].startswith(("github_app", "github_installation", "jwt_github_app")) for f in findings)
+    azure_sp = any(f["rule"] in ("azure_client_id", "azure_client_secret_var", "azure_client_secret_format") for f in findings)
+    sa = SA in kinds
+    pers = PERS in kinds
+    if sa and not pers:
+        v = SA
+    elif pers and not sa:
+        v = PERS
+    elif sa and pers:
+        v = AMB
+    else:
+        v = AMB if findings else "NO_SIGNAL"
+    # an app/client id next to a secret is itself service-account evidence
+    reasons = []
+    if github_app and has_secret:
+        reasons.append("GitHub App id/client id/installation id found with credential material: GitHub App identity")
+        if v in (AMB,):
+            v = SA
+    if azure_sp and any(f["rule"].startswith("azure_client_secret") for f in findings):
+        reasons.append("Azure client id + client secret: service principal")
+        v = SA if not pers else AMB
+    if ids and v == "NO_SIGNAL":
+        v = AMB
+    return v, reasons
+
+
+def iter_files(paths):
+    for p in paths:
+        if p == "-":
+            yield "-"
+        elif os.path.isdir(p):
+            for root, dirs, files in os.walk(p):
+                dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
+                for f in files:
+                    yield os.path.join(root, f)
+        else:
+            yield p
+
+
+def read(path):
+    if path == "-":
+        return sys.stdin.read()
+    if os.path.getsize(path) > MAX_BYTES:
+        return ""
+    with open(path, "rb") as f:
+        b = f.read()
+    if b"\x00" in b[:4096]:
+        return ""
+    return b.decode("utf-8", errors="replace")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("paths", nargs="+")
+    ap.add_argument("--json", action="store_true")
+    ap.add_argument("--show-ids", action="store_true", help="do not mask non-secret identifiers (app ids, emails, ARNs)")
+    a = ap.parse_args()
+
+    per_source = {}
+    for path in iter_files(a.paths):
+        try:
+            text = read(path)
+        except OSError as e:
+            print(f"skip {path}: {e}", file=sys.stderr)
+            continue
+        fs = scan_text(text, path)
+        if fs:
+            per_source[path] = fs
+
+    report = []
+    for src, fs in per_source.items():
+        v, reasons = verdict(fs)
+        entries = []
+        for f in fs:
+            shown = mask(f["value"]) if (f["secret"] or not a.show_ids and f["kind"] == ID and len(f["value"]) > 8) else f["value"]
+            entries.append({"line": f["line"], "rule": f["rule"], "kind": f["kind"], "value": shown, "note": f["note"]})
+        report.append({"source": src, "verdict": v, "reasons": reasons, "findings": entries})
+
+    if a.json:
+        print(json.dumps(report, indent=2))
+    else:
+        if not report:
+            print("No service-account or credential patterns found.")
+        for r in report:
+            print(f"\n== {r['source']}  ->  {r['verdict']}")
+            for x in r["reasons"]:
+                print(f"   * {x}")
+            for e in r["findings"]:
+                print(f"   L{e['line']:<5} {e['kind']:<16} {e['rule']:<28} {e['value']}\n          {e['note']}")
+    sys.exit(0 if report else 1)
+
+
+if __name__ == "__main__":
+    main()
